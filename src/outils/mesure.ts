@@ -1,10 +1,16 @@
-// Mesures : distances et surfaces, avec accrochage visible aux sommets et aux arêtes.
+// Mesures : distances, cotes en chaîne, contours et surfaces, avec accrochage visible aux
+// sommets et aux arêtes.
 // - Distance orthogonale par défaut : hauteur, ou horizontale selon l'axe de l'arête
 //   cliquée (sinon les axes X / Y de la maquette). La cote se place au second point,
 //   avec une ligne de rappel vers le premier. Mode libre pour les cotes obliques.
+// - Chaîne : une cote par côté, point après point (comme les cotes de Trimble Connect).
+// - Contour : un toucher sur une face (dalle, voile…) cote tous les côtés de son contour,
+//   d'après le polygone de la face que donne la bibliothèque (That Open Fragments).
 // - Surface : polygone de points, aire (m²) et périmètre.
+// Unité au choix (m, cm, mm) pour toutes les cotes.
 // Tout est dessiné par-dessus l'image (SVG) : visible à travers les murs, net à tout zoom.
-import { completerTir } from "../deplacements";
+import { completerTir, decalageDe } from "../deplacements";
+import { maquettes } from "../registre";
 import { jouerBruitage } from "../sons";
 import * as THREE from "three";
 import * as FRAGS from "@thatopen/fragments";
@@ -35,11 +41,24 @@ type Surface = {
   trace: SVGGElement;
   etiquette: HTMLElement;
 };
-type Mesure = Distance | Surface;
+/** Cotes en chaîne : une cote par côté ; fermée pour un contour. */
+type Chaine = {
+  type: "chaine";
+  points: THREE.Vector3[];
+  fermee: boolean;
+  /** Contour d'une face (toucher unique) ou chaîne tracée point par point. */
+  contour: boolean;
+  trace: SVGGElement;
+  /** Conteneur des étiquettes de côtés. */
+  etiquette: HTMLElement;
+};
+type Mesure = Distance | Surface | Chaine;
+type Mode = "distance" | "chaine" | "contour" | "surface";
+type Unite = "m" | "cm" | "mm";
 
 const HAUT = new THREE.Vector3(0, 1, 0);
 const CLE = "nexbim-mesure";
-const reglages = { mode: "distance" as "distance" | "surface", ortho: true };
+const reglages = { mode: "distance" as Mode, ortho: true, unite: "m" as Unite };
 try {
   Object.assign(reglages, JSON.parse(localStorage.getItem(CLE) || "{}"));
 } catch {
@@ -174,6 +193,188 @@ function tracerSurface(trace: SVGGElement, etiquette: HTMLElement, points: THREE
   placerEtiquette(etiquette, visibles.length >= 3 ? c : null);
 }
 
+// --- Cotes en chaîne : un trait fléché et une étiquette par côté -------------------------
+
+function nouveauTraceChaine(apercu = false) {
+  const g = svg("g", "trace-chaine" + (apercu ? " apercu" : ""));
+  dessin.insertBefore(g, repere);
+  return g;
+}
+
+/** Côtés d'une chaîne : paires de points consécutifs (et retour au premier si fermée). */
+function cotes(points: THREE.Vector3[], fermee: boolean) {
+  const n = fermee && points.length >= 3 ? points.length : points.length - 1;
+  return Array.from({ length: Math.max(0, n) }, (_, i) => [points[i], points[(i + 1) % points.length]] as const);
+}
+
+/** Étiquettes des côtés (valeurs dans l'unité choisie). */
+function ecrireEtiquettesChaine(conteneur: HTMLElement, points: THREE.Vector3[], fermee: boolean, apercu = false) {
+  const c = cotes(points, fermee);
+  while (conteneur.children.length < c.length) conteneur.append(cree("div", "cote cote-chaine" + (apercu ? " apercu" : "")));
+  while (conteneur.children.length > c.length) conteneur.lastChild!.remove();
+  c.forEach(([a, b], i) => {
+    const t = longueur(a.distanceTo(b));
+    const e = conteneur.children[i] as HTMLElement;
+    if (e.textContent !== t) e.textContent = t;
+  });
+}
+
+/** Décalage des étiquettes vers l'extérieur de la chaîne, en pixels. */
+const ECART_ETIQUETTE = 13;
+
+/** Géométrie à l'écran d'une chaîne : pour chaque côté, ses extrémités et son étiquette. */
+function geometrieChaine(ecrans: P2[], fermee: boolean, tete: number, ecart = ECART_ETIQUETTE) {
+  const n = ecrans.length;
+  const centre = ecrans.reduce((s, p) => ({ x: s.x + p.x / n, y: s.y + p.y / n }), { x: 0, y: 0 });
+  const nb = fermee && n >= 3 ? n : n - 1;
+  // Contour fermé : le sens de parcours dit de quel côté est l'extérieur, même pour une forme
+  // en L ou en U (le centre ne suffit pas pour les côtés rentrants).
+  let sens = 0;
+  if (fermee && n >= 3) for (let i = 0; i < n; i++) sens += ecrans[i].x * ecrans[(i + 1) % n].y - ecrans[(i + 1) % n].x * ecrans[i].y;
+  return Array.from({ length: Math.max(0, nb) }, (_, i) => {
+    const p1 = ecrans[i];
+    const p2 = ecrans[(i + 1) % n];
+    const l = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+    const dx = (p2.x - p1.x) / l;
+    const dy = (p2.y - p1.y) / l;
+    const milieu = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+    // Normale tournée vers l'extérieur : d'après le sens du contour, sinon à l'opposé du centre.
+    let nx = dy;
+    let ny = -dx;
+    if (sens ? sens < 0 : nx * (milieu.x - centre.x) + ny * (milieu.y - centre.y) < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    return { p1, p2, dx, dy, l, t: Math.min(tete, l / 3), etiquette: { x: milieu.x + nx * ecart, y: milieu.y + ny * ecart } };
+  });
+}
+
+function tracerChaine(trace: SVGGElement, conteneur: HTMLElement, points: THREE.Vector3[], fermee: boolean) {
+  const ecrans = points.map(ecran);
+  const ok = ecrans.length >= 2 && ecrans.every((p) => !!p);
+  trace.style.display = ok ? "" : "none";
+  conteneur.style.display = ok ? "contents" : "none";
+  if (!ok) return;
+  const segs = geometrieChaine(ecrans as P2[], fermee, 11);
+  while (trace.children.length < segs.length) {
+    const g = svg("g", "chaine-cote");
+    g.append(svg("line", "cote-halo"), svg("line", "cote-trait"), svg("polygon", "cote-fleche"), svg("polygon", "cote-fleche"));
+    trace.append(g);
+  }
+  while (trace.children.length > segs.length) trace.lastChild!.remove();
+  segs.forEach((s, i) => {
+    const [halo, trait, f1, f2] = [...trace.children[i].children] as [SVGLineElement, SVGLineElement, SVGPolygonElement, SVGPolygonElement];
+    for (const l of [halo, trait]) attr(l, { x1: s.p1.x + s.dx * s.t * 0.6, y1: s.p1.y + s.dy * s.t * 0.6, x2: s.p2.x - s.dx * s.t * 0.6, y2: s.p2.y - s.dy * s.t * 0.6 });
+    fleche(f1, s.p1, -s.dx, -s.dy, s.t);
+    fleche(f2, s.p2, s.dx, s.dy, s.t);
+    const e = conteneur.children[i] as HTMLElement | undefined;
+    // Côté trop court à l'écran : l'étiquette gênerait plus qu'elle n'aiderait.
+    if (e) placerEtiquette(e, s.l > 18 ? s.etiquette : null);
+  });
+}
+
+// --- Contour d'une face : polygone extérieur, côtés alignés fusionnés ------------------------
+
+/**
+ * Contour extérieur d'une face, d'après ses triangles (points et indices donnés par
+ * l'accrochage aux faces) : arêtes de bord, mises bout à bout ; les sommets alignés et les
+ * côtés de moins de 5 mm sont fusionnés. Rend la boucle de plus grande aire.
+ */
+function contourDeFace(points: ArrayLike<number>, indices: ArrayLike<number>): THREE.Vector3[] | null {
+  // Sommets confondus (au dixième de millimètre) : un seul identifiant.
+  const ids: number[] = [];
+  const uniques: THREE.Vector3[] = [];
+  const parCle = new Map<string, number>();
+  for (let i = 0; i < points.length / 3; i++) {
+    const x = points[i * 3];
+    const y = points[i * 3 + 1];
+    const z = points[i * 3 + 2];
+    const cle = `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`;
+    let id = parCle.get(cle);
+    if (id === undefined) {
+      id = uniques.length;
+      uniques.push(new THREE.Vector3(x, y, z));
+      parCle.set(cle, id);
+    }
+    ids.push(id);
+  }
+  // Arêtes de bord : celles qui n'appartiennent qu'à un seul triangle.
+  const compte = new Map<string, [number, number, number]>();
+  for (let t = 0; t + 2 < indices.length; t += 3) {
+    for (const [u, v] of [
+      [indices[t], indices[t + 1]],
+      [indices[t + 1], indices[t + 2]],
+      [indices[t + 2], indices[t]],
+    ]) {
+      const a = ids[u];
+      const b = ids[v];
+      if (a === undefined || b === undefined || a === b) continue;
+      const cle = a < b ? `${a}-${b}` : `${b}-${a}`;
+      const e = compte.get(cle);
+      if (e) e[2]++;
+      else compte.set(cle, [a, b, 1]);
+    }
+  }
+  const voisins = new Map<number, number[]>();
+  for (const [a, b, n] of compte.values()) {
+    if (n !== 1) continue;
+    (voisins.get(a) ?? voisins.set(a, []).get(a)!).push(b);
+    (voisins.get(b) ?? voisins.set(b, []).get(b)!).push(a);
+  }
+  // Boucles : on suit les arêtes de bord de proche en proche.
+  const vues = new Set<string>();
+  const boucles: THREE.Vector3[][] = [];
+  for (const [depart, liste] of voisins) {
+    for (const premierVoisin of liste) {
+      const cle0 = depart < premierVoisin ? `${depart}-${premierVoisin}` : `${premierVoisin}-${depart}`;
+      if (vues.has(cle0)) continue;
+      const boucle = [depart];
+      let prec = depart;
+      let cour = premierVoisin;
+      vues.add(cle0);
+      for (let garde = 0; cour !== depart && garde < 10000; garde++) {
+        boucle.push(cour);
+        const suiv = (voisins.get(cour) ?? []).find((x) => {
+          const c = cour < x ? `${cour}-${x}` : `${x}-${cour}`;
+          return x !== prec && !vues.has(c);
+        });
+        if (suiv === undefined) break;
+        vues.add(cour < suiv ? `${cour}-${suiv}` : `${suiv}-${cour}`);
+        prec = cour;
+        cour = suiv;
+      }
+      if (cour === depart && boucle.length >= 3) boucles.push(boucle.map((i) => uniques[i]));
+    }
+  }
+  if (!boucles.length) return null;
+  const exterieur = boucles.reduce((m, b) => (aireDe(b) > aireDe(m) ? b : m));
+  return simplifier(exterieur);
+}
+
+/** Retire les sommets alignés (moins de 0,5°) et les côtés de moins de 5 mm. */
+function simplifier(boucle: THREE.Vector3[]) {
+  let pts = boucle.slice();
+  for (let change = true; change && pts.length > 3; ) {
+    change = false;
+    for (let i = 0; i < pts.length && pts.length > 3; i++) {
+      const a = pts[(i - 1 + pts.length) % pts.length];
+      const b = pts[i];
+      const c = pts[(i + 1) % pts.length];
+      const ab = b.clone().sub(a);
+      const bc = c.clone().sub(b);
+      const court = ab.length() < 0.005;
+      const aligne = ab.lengthSq() > 0 && bc.lengthSq() > 0 && ab.angleTo(bc) < THREE.MathUtils.degToRad(0.5);
+      if (court || aligne) {
+        pts.splice(i, 1);
+        change = true;
+        i--;
+      }
+    }
+  }
+  pts = pts.filter((p, i) => p.distanceTo(pts[(i + 1) % pts.length]) > 1e-6);
+  return pts.length >= 3 ? pts : null;
+}
+
 // --- Calculs -------------------------------------------------------------------------
 
 /** Axes horizontaux : ceux de l'arête accrochée si elle est horizontale, sinon X / Y. */
@@ -226,8 +427,18 @@ const perimetreDe = (points: THREE.Vector3[]) =>
   points.reduce((s, p, i) => s + p.distanceTo(points[(i + 1) % points.length]), 0);
 
 const NOMS_AXE: Record<Axe, string> = { libre: "Libre", hauteur: "Hauteur", h1: "Horizontale", h2: "Horizontale" };
+/** Longueur dans l'unité choisie, décimales fixes : « 12,80 m », « 1 279,9 cm », « 12 799 mm ». */
+const FORMATS: Record<Unite, [number, Intl.NumberFormat]> = {
+  m: [1, new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })],
+  cm: [100, new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })],
+  mm: [1000, new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 })],
+};
+const longueur = (v: number) => {
+  const [k, f] = FORMATS[reglages.unite] ?? FORMATS.m;
+  return `${f.format(v * k)} ${reglages.unite in FORMATS ? reglages.unite : "m"}`;
+};
 const texteDistance = (m: { axe: Axe; valeur: number }) =>
-  `${m.axe === "hauteur" ? "↕ " : m.axe === "libre" ? "" : "↔ "}${nombre(m.valeur)} m`;
+  `${m.axe === "hauteur" ? "↕ " : m.axe === "libre" ? "" : "↔ "}${longueur(m.valeur)}`;
 const texteSurface = (aire: number) => `${nombre(aire)} m²`;
 
 // --- Accrochage au survol -------------------------------------------------------------
@@ -296,6 +507,152 @@ async function viserMesure(e: { clientX: number; clientY: number; pointerType?: 
   };
 }
 
+/** Triangles d'un élément dans le repère de la scène (gardés pour les survols suivants). */
+const geometries = new Map<string, Promise<{ points: number[]; normales: THREE.Vector3[] } | null>>();
+
+function trianglesMonde(mid: string, id: number) {
+  const cle = `${mid}:${id}`;
+  let p = geometries.get(cle);
+  if (!p) {
+    p = (async () => {
+      const m = maquettes.get(mid);
+      if (!m) return null;
+      const geos = await m.modele.getItemsGeometry([id]);
+      m.modele.object.updateMatrixWorld();
+      const decalage = decalageDe(mid, id);
+      const points: number[] = [];
+      const normales: THREE.Vector3[] = [];
+      const a = new THREE.Vector3();
+      const b = new THREE.Vector3();
+      const c = new THREE.Vector3();
+      for (const md of geos[0] ?? []) {
+        if (!md.positions || !md.indices) continue;
+        const brute = md.transform as unknown as { elements?: number[] } | number[];
+        const matrice = new THREE.Matrix4()
+          .fromArray(Array.isArray(brute) ? brute : (brute.elements ?? new THREE.Matrix4().elements))
+          .premultiply(m.modele.object.matrixWorld);
+        if (decalage) matrice.premultiply(new THREE.Matrix4().makeTranslation(decalage.x, decalage.y, decalage.z));
+        const pos = md.positions;
+        const idx = md.indices;
+        for (let t = 0; t + 2 < idx.length; t += 3) {
+          a.set(pos[idx[t] * 3], pos[idx[t] * 3 + 1], pos[idx[t] * 3 + 2]).applyMatrix4(matrice);
+          b.set(pos[idx[t + 1] * 3], pos[idx[t + 1] * 3 + 1], pos[idx[t + 1] * 3 + 2]).applyMatrix4(matrice);
+          c.set(pos[idx[t + 2] * 3], pos[idx[t + 2] * 3 + 1], pos[idx[t + 2] * 3 + 2]).applyMatrix4(matrice);
+          const n = new THREE.Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a));
+          if (n.lengthSq() < 1e-12) continue;
+          points.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+          normales.push(n.normalize());
+        }
+      }
+      return { points, normales };
+    })().catch(() => null);
+    geometries.set(cle, p);
+    if (geometries.size > 60) geometries.delete(geometries.keys().next().value!);
+  }
+  return p;
+}
+
+/**
+ * Face de l'élément autour du point visé, par croissance de proche en proche : on part du
+ * triangle touché et on ajoute les triangles voisins (arête commune) tant que l'angle avec le
+ * voisin reste faible (10°) et l'orientation proche de celle de départ (25°). Le dessus d'une
+ * dalle en pente légère (forme de pente, toiture) reste ainsi une seule face ; le chant de la
+ * dalle (à 90°) l'arrête.
+ */
+async function faceAutour(mid: string, id: number, point: THREE.Vector3, normale: THREE.Vector3) {
+  const geo = await trianglesMonde(mid, id);
+  if (!geo || !geo.normales.length) return null;
+  const nt = geo.normales.length;
+  const n = normale.clone().normalize();
+  // Sommets confondus et arêtes partagées.
+  const cleSommet = (i: number) =>
+    `${Math.round(geo.points[i * 3] * 1e4)},${Math.round(geo.points[i * 3 + 1] * 1e4)},${Math.round(geo.points[i * 3 + 2] * 1e4)}`;
+  const sommets = new Map<string, number>();
+  const s3 = new Int32Array(nt * 3);
+  for (let i = 0; i < nt * 3; i++) {
+    const c = cleSommet(i);
+    let v = sommets.get(c);
+    if (v === undefined) sommets.set(c, (v = sommets.size));
+    s3[i] = v;
+  }
+  const parArete = new Map<string, number[]>();
+  for (let t = 0; t < nt; t++)
+    for (let k = 0; k < 3; k++) {
+      const a = s3[t * 3 + k];
+      const b = s3[t * 3 + ((k + 1) % 3)];
+      if (a === b) continue;
+      const cle = a < b ? `${a}-${b}` : `${b}-${a}`;
+      (parArete.get(cle) ?? parArete.set(cle, []).get(cle)!).push(t);
+    }
+  // Triangle de départ : celui qui contient le point visé, orienté comme la face touchée.
+  const tri = new THREE.Triangle();
+  const proche = new THREE.Vector3();
+  let depart = -1;
+  let meilleur = Infinity;
+  for (let t = 0; t < nt; t++) {
+    if (geo.normales[t].dot(n) < 0.9) continue;
+    tri.a.fromArray(geo.points, t * 9);
+    tri.b.fromArray(geo.points, t * 9 + 3);
+    tri.c.fromArray(geo.points, t * 9 + 6);
+    tri.closestPointToPoint(point, proche);
+    const d = proche.distanceTo(point);
+    if (d < meilleur) {
+      meilleur = d;
+      depart = t;
+    }
+  }
+  if (depart < 0 || meilleur > 0.02) return null;
+  const voisin = Math.cos(THREE.MathUtils.degToRad(10));
+  const general = Math.cos(THREE.MathUtils.degToRad(25));
+  const n0 = geo.normales[depart];
+  const pris = new Uint8Array(nt);
+  const file = [depart];
+  pris[depart] = 1;
+  while (file.length) {
+    const t = file.pop()!;
+    for (let k = 0; k < 3; k++) {
+      const a = s3[t * 3 + k];
+      const b = s3[t * 3 + ((k + 1) % 3)];
+      for (const u of parArete.get(a < b ? `${a}-${b}` : `${b}-${a}`) ?? []) {
+        if (pris[u]) continue;
+        if (geo.normales[u].dot(geo.normales[t]) < voisin || geo.normales[u].dot(n0) < general) continue;
+        pris[u] = 1;
+        file.push(u);
+      }
+    }
+  }
+  const points: number[] = [];
+  for (let t = 0; t < nt; t++) if (pris[t]) points.push(...geo.points.slice(t * 9, t * 9 + 9));
+  return contourDeFace(points, Array.from({ length: points.length / 3 }, (_, i) => i));
+}
+
+/** Contour de la face visée (mode Contour), ou null hors d'une face plane. */
+async function viserFace(e: { clientX: number; clientY: number }): Promise<THREE.Vector3[] | null> {
+  const r = monde.renderer!.three.domElement.getBoundingClientRect();
+  const position = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  const hit: any = await lanceur.castRay({ position, items: [], snappingClasses: [FRAGS.SnappingClass.FACE] } as any);
+  if (!hit?.point) return null;
+  const face = hit.facePoints && hit.faceIndices ? contourDeFace(hit.facePoints, hit.faceIndices) : null;
+  // La face est recomposée à partir des triangles de l'élément (dessus de dalle entier, même
+  // en pente ou maillé) ; à défaut, le polygone de face donné par la bibliothèque.
+  const mid = hit.fragments?.modelId;
+  let normale: THREE.Vector3 | null = hit.normal ? hit.normal.clone() : null;
+  if (hit.facePoints?.length >= 9) {
+    // Normale tirée des points de la face (coordonnées de la scène), plus sûre.
+    const f = hit.facePoints as ArrayLike<number>;
+    const a = new THREE.Vector3(f[0], f[1], f[2]);
+    const n = new THREE.Vector3()
+      .subVectors(new THREE.Vector3(f[3], f[4], f[5]), a)
+      .cross(new THREE.Vector3(f[6], f[7], f[8]).sub(a));
+    if (n.lengthSq() > 1e-12) normale = n.normalize();
+  }
+  if (mid && hit.localId != null && normale) {
+    const recomposee = await faceAutour(mid, hit.localId, hit.point, normale);
+    if (recomposee) return recomposee;
+  }
+  return face;
+}
+
 function tracerRepere() {
   const p = actif && survol ? ecran(survol.point) : null;
   repere.style.display = p ? "" : "none";
@@ -317,8 +674,25 @@ let premier: Point | null = null;
 let apercuDistance: { trace: SVGGElement; etiquette: HTMLElement; m: Calcul } | null = null;
 let polygone: Point[] = [];
 let apercuSurface: { trace: SVGGElement; etiquette: HTMLElement } | null = null;
+let chaine: Point[] = [];
+let apercuChaine: { trace: SVGGElement; etiquette: HTMLElement } | null = null;
+/** Mode Contour : contour de la face survolée, et son aperçu. */
+let faceSurvol: THREE.Vector3[] | null = null;
+let apercuContour: { trace: SVGGElement; etiquette: HTMLElement } | null = null;
+
+function oublierContour() {
+  faceSurvol = null;
+  apercuContour?.trace.remove();
+  apercuContour?.etiquette.remove();
+  apercuContour = null;
+}
 
 function oublierSaisie() {
+  chaine = [];
+  apercuChaine?.trace.remove();
+  apercuChaine?.etiquette.remove();
+  apercuChaine = null;
+  oublierContour();
   premier = null;
   apercuDistance?.trace.remove();
   apercuDistance?.etiquette.remove();
@@ -328,6 +702,12 @@ function oublierSaisie() {
   apercuSurface?.etiquette.remove();
   apercuSurface = null;
   majActions();
+}
+
+function pointsApercuChaine() {
+  const pts = chaine.map((p) => p.point);
+  if (survol) pts.push(pointSurface(chaine[chaine.length - 1] ?? null, survol.point));
+  return pts;
 }
 
 function pointsApercuSurface() {
@@ -354,15 +734,34 @@ function majApercus() {
     }
     apercuSurface.etiquette.textContent = texteSurface(aireDe(pointsApercuSurface()));
   }
+  if (chaine.length) {
+    if (!apercuChaine) {
+      const etiquette = cree("div", "cotes-chaine");
+      calque.append(etiquette);
+      apercuChaine = { trace: nouveauTraceChaine(true), etiquette };
+    }
+    ecrireEtiquettesChaine(apercuChaine.etiquette, pointsApercuChaine(), false, true);
+  }
+  if (faceSurvol) {
+    if (!apercuContour) {
+      const etiquette = cree("div", "cote surface apercu");
+      calque.append(etiquette);
+      apercuContour = { trace: nouveauTraceSurface(true), etiquette };
+    }
+    apercuContour.etiquette.textContent = `${faceSurvol.length} côtés · toucher pour coter`;
+  } else if (apercuContour) oublierContour();
 }
 
 function retracer() {
   for (const m of mesures) {
     if (m.type === "distance") tracerDistance(m.trace, m.etiquette, m);
+    else if (m.type === "chaine") tracerChaine(m.trace, m.etiquette, m.points, m.fermee);
     else tracerSurface(m.trace, m.etiquette, m.points, true);
   }
   if (apercuDistance) tracerDistance(apercuDistance.trace, apercuDistance.etiquette, apercuDistance.m);
   if (apercuSurface) tracerSurface(apercuSurface.trace, apercuSurface.etiquette, pointsApercuSurface(), false);
+  if (apercuChaine) tracerChaine(apercuChaine.trace, apercuChaine.etiquette, pointsApercuChaine(), false);
+  if (apercuContour && faceSurvol) tracerSurface(apercuContour.trace, apercuContour.etiquette, faceSurvol, true);
   tracerRepere();
 }
 monde.renderer!.onAfterUpdate.add(retracer);
@@ -378,7 +777,10 @@ canvas.addEventListener("pointermove", (e) => {
   enCalcul = true;
   requestAnimationFrame(async () => {
     try {
-      survol = await viserMesure(dernier!);
+      if (reglages.mode === "contour") {
+        survol = null;
+        faceSurvol = await viserFace(dernier!);
+      } else survol = await viserMesure(dernier!);
       majApercus();
       retracer();
     } catch (err) {
@@ -390,12 +792,23 @@ canvas.addEventListener("pointermove", (e) => {
 });
 canvas.addEventListener("pointerleave", () => {
   survol = null;
+  if (faceSurvol) oublierContour();
   retracer();
 });
 
 // --- Validation des clics --------------------------------------------------------------
 
 async function toucher(e: PointerEvent) {
+  if (reglages.mode === "contour") {
+    const boucle = await viserFace(e);
+    oublierContour();
+    if (!boucle) {
+      alerte("Touchez une face plane : dessus de dalle, voile, plancher…", 3000);
+      return;
+    }
+    ajouterChaine(boucle, true, true);
+    return;
+  }
   const v = await viserMesure(e);
   if (!v) {
     alerte("Touchez un élément de la maquette.", 2500);
@@ -423,6 +836,22 @@ async function toucher(e: PointerEvent) {
     dessinerListe();
     return;
   }
+  if (reglages.mode === "chaine") {
+    // Un clic près du premier point ferme le contour.
+    const debut = chaine.length >= 3 ? ecran(chaine[0].point) : null;
+    if (debut && Math.hypot(debut.x - e.clientX, debut.y - e.clientY) < 14) {
+      terminerChaine(true);
+      return;
+    }
+    const p = pointSurface(chaine[chaine.length - 1] ?? null, v.point);
+    if (chaine.length && p.distanceTo(chaine[chaine.length - 1].point) < 1e-4) return;
+    chaine.push({ ...v, point: p });
+    jouerBruitage("cote_point");
+    majApercus();
+    retracer();
+    majActions();
+    return;
+  }
   // Surface : un clic près du premier sommet ferme le polygone.
   const debut = polygone.length >= 3 ? ecran(polygone[0].point) : null;
   if (debut && Math.hypot(debut.x - e.clientX, debut.y - e.clientY) < 14) {
@@ -434,6 +863,28 @@ async function toucher(e: PointerEvent) {
   majApercus();
   retracer();
   majActions();
+}
+
+/** Nouvelle chaîne de cotes (une par côté). */
+function ajouterChaine(points: THREE.Vector3[], fermee: boolean, contour: boolean) {
+  const etiquette = cree("div", "cotes-chaine");
+  calque.append(etiquette);
+  const m: Chaine = { type: "chaine", points, fermee, contour, trace: nouveauTraceChaine(), etiquette };
+  ecrireEtiquettesChaine(etiquette, points, fermee);
+  mesures.push(m);
+  jouerBruitage("cote");
+  tracerChaine(m.trace, m.etiquette, points, fermee);
+  dessinerListe();
+}
+
+function terminerChaine(fermee: boolean) {
+  const points = chaine.map((p) => p.point);
+  oublierSaisie();
+  if (points.length < 2) {
+    alerte("Une chaîne demande au moins 2 points.", 2500);
+    return;
+  }
+  ajouterChaine(points, fermee && points.length >= 3, false);
 }
 
 function terminerSurface() {
@@ -465,7 +916,8 @@ window.addEventListener(
   (e) => {
     if (!actif) return;
     if (e.key === "Enter" && polygone.length) terminerSurface();
-    else if (e.key === "Escape" && (premier || polygone.length)) {
+    else if (e.key === "Enter" && chaine.length) terminerChaine(false);
+    else if (e.key === "Escape" && (premier || polygone.length || chaine.length)) {
       e.stopImmediatePropagation();
       oublierSaisie();
     }
@@ -478,16 +930,19 @@ window.addEventListener(
 type V3 = [number, number, number];
 export type EtatCote =
   | { t: "d"; a: V3; b: V3; axe: Axe; v: number; f1: V3; f2: V3 }
-  | { t: "s"; p: V3[]; aire: number; per: number };
+  | { t: "s"; p: V3[]; aire: number; per: number }
+  | { t: "c"; p: V3[]; f: boolean; k: boolean };
 
 const v3 = (p: THREE.Vector3): V3 => [p.x, p.y, p.z];
 const vec = (a: number[]) => new THREE.Vector3(a[0], a[1], a[2]);
 
 export function etatCotes(): EtatCote[] {
-  return mesures.map((m) =>
+  return mesures.map((m): EtatCote =>
     m.type === "distance"
       ? { t: "d", a: v3(m.a), b: v3(m.b), axe: m.axe, v: m.valeur, f1: v3(m.f1), f2: v3(m.f2) }
-      : { t: "s", p: m.points.map(v3), aire: m.aire, per: m.perimetre },
+      : m.type === "chaine"
+        ? { t: "c", p: m.points.map(v3), f: m.fermee, k: m.contour }
+        : { t: "s", p: m.points.map(v3), aire: m.aire, per: m.perimetre },
   );
 }
 
@@ -514,6 +969,14 @@ export function remplacerCotes(liste: EtatCote[]) {
       const m: Surface = { type: "surface", points, aire: c.aire, perimetre: c.per, trace: nouveauTraceSurface(), etiquette };
       mesures.push(m);
       tracerSurface(m.trace, m.etiquette, points, true);
+    } else if (c.t === "c" && c.p?.length >= 2) {
+      const points = c.p.map(vec);
+      const etiquette = cree("div", "cotes-chaine");
+      calque.append(etiquette);
+      const m: Chaine = { type: "chaine", points, fermee: !!c.f, contour: !!c.k, trace: nouveauTraceChaine(), etiquette };
+      ecrireEtiquettesChaine(etiquette, points, m.fermee);
+      mesures.push(m);
+      tracerChaine(m.trace, m.etiquette, points, m.fermee);
     }
   }
   dessinerListe();
@@ -622,6 +1085,32 @@ export function dessinerCotes(g: CanvasRenderingContext2D, l: number, h: number,
       flecheImage(g, p1, -dx, -dy, tete);
       flecheImage(g, p2, dx, dy, tete);
       pastille(g, texteDistance(m), { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 }, k);
+    } else if (m.type === "chaine") {
+      const pts = m.points.map((p) => versImage(p, l, h));
+      if (pts.some((p) => !p) || pts.length < 2) continue;
+      const segs = geometrieChaine(pts as P2[], m.fermee, 11 * k, ECART_ETIQUETTE * k);
+      const cs = cotes(m.points, m.fermee);
+      segs.forEach((sg, i) => {
+        for (const [couleur, largeur] of [
+          [HALO, 5],
+          [VERT, 2.2],
+        ] as const) {
+          g.strokeStyle = couleur;
+          g.lineWidth = largeur * k;
+          g.beginPath();
+          g.moveTo(sg.p1.x + sg.dx * sg.t * 0.6, sg.p1.y + sg.dy * sg.t * 0.6);
+          g.lineTo(sg.p2.x - sg.dx * sg.t * 0.6, sg.p2.y - sg.dy * sg.t * 0.6);
+          g.stroke();
+        }
+        g.fillStyle = VERT;
+        g.strokeStyle = HALO;
+        g.lineWidth = 1 * k;
+        flecheImage(g, sg.p1, -sg.dx, -sg.dy, sg.t);
+        flecheImage(g, sg.p2, sg.dx, sg.dy, sg.t);
+      });
+      segs.forEach((sg, i) => {
+        if (sg.l > 18 * k) pastille(g, longueur(cs[i][0].distanceTo(cs[i][1])), sg.etiquette, k * 0.92);
+      });
     } else {
       const pts = m.points.map((p) => versImage(p, l, h));
       if (pts.some((p) => !p) || pts.length < 3) continue;
@@ -670,22 +1159,40 @@ function dessinerListe() {
     const txt = cree("div", "resultat-texte");
     if (m.type === "distance") {
       txt.append(
-        cree("strong", "", `${i + 1}. ${NOMS_AXE[m.axe]} ${nombre(m.valeur)} m`),
+        cree("strong", "", `${i + 1}. ${NOMS_AXE[m.axe]} ${longueur(m.valeur)}`),
         cree(
           "span",
           "petit",
-          m.axe === "libre" ? "cote oblique" : `en ligne droite : ${nombre(m.a.distanceTo(m.b))} m`,
+          m.axe === "libre" ? "cote oblique" : `en ligne droite : ${longueur(m.a.distanceTo(m.b))}`,
         ),
+      );
+    } else if (m.type === "chaine") {
+      const total = cotes(m.points, m.fermee).reduce((t, [a, b]) => t + a.distanceTo(b), 0);
+      const nb = cotes(m.points, m.fermee).length;
+      txt.append(
+        cree("strong", "", `${i + 1}. ${m.contour ? "Contour" : "Chaîne"} · ${nb} côté${nb > 1 ? "s" : ""}`),
+        cree("span", "petit", `${m.fermee ? "périmètre" : "longueur totale"} ${longueur(total)}${m.fermee ? ` · aire ${nombre(aireDe(m.points))} m²` : ""}`),
       );
     } else {
       txt.append(
         cree("strong", "", `${i + 1}. Surface ${nombre(m.aire)} m²`),
-        cree("span", "petit", `${m.points.length} sommets · périmètre ${nombre(m.perimetre)} m`),
+        cree("span", "petit", `${m.points.length} sommets · périmètre ${longueur(m.perimetre)}`),
       );
     }
     rang.append(txt, boutonIcone("retirer", () => supprimer(m), "Supprimer cette mesure"));
     l.append(rang);
   });
+}
+
+/** Unité changée : toutes les étiquettes et la liste sont réécrites. */
+function majTextes() {
+  for (const m of mesures) {
+    if (m.type === "distance") m.etiquette.textContent = texteDistance(m);
+    else if (m.type === "chaine") ecrireEtiquettesChaine(m.etiquette, m.points, m.fermee);
+  }
+  majApercus();
+  retracer();
+  dessinerListe();
 }
 
 function majActions() {
@@ -696,6 +1203,12 @@ function majActions() {
       bouton("btn principal", `Terminer (${polygone.length} sommets)`, terminerSurface),
       bouton("btn", "Annuler", oublierSaisie),
     );
+  } else if (chaine.length) {
+    actions.append(
+      ...(chaine.length >= 2 ? [bouton("btn principal", `Terminer (${chaine.length - 1} côté${chaine.length > 2 ? "s" : ""})`, () => terminerChaine(false))] : []),
+      ...(chaine.length >= 3 ? [bouton("btn", "Fermer le contour", () => terminerChaine(true))] : []),
+      bouton("btn", "Annuler", oublierSaisie),
+    );
   } else if (premier) {
     actions.append(bouton("btn", "Annuler le premier point", oublierSaisie));
   }
@@ -704,29 +1217,54 @@ function majActions() {
 enregistrerOutil("mesure", "Mesure", "Mesurer", (section) => {
   liste = cree("div", "liste");
   actions = cree("div", "rangee mesure-actions");
-  const modes = cree("div", "segments");
+  const modes = cree("div", "segments mesure-modes");
+  const unites = cree("div", "segments mesure-unites");
   const aide = note("");
   const dessinerModes = () => {
+    const NOMS: Record<Mode, [string, string]> = {
+      distance: ["Distance", "Une cote entre deux points"],
+      chaine: ["Chaîne", "Une cote par côté, point après point"],
+      contour: ["Contour", "Toutes les cotes d'une face en un toucher"],
+      surface: ["Surface", "Aire et périmètre"],
+    };
     modes.replaceChildren(
-      ...(["distance", "surface"] as const).map((mode) => {
-        const b = bouton("segment" + (reglages.mode === mode ? " actif" : ""), mode === "distance" ? "Distance" : "Surface", () => {
+      ...(["distance", "chaine", "contour", "surface"] as const).map((mode) => {
+        const b = bouton("segment" + (reglages.mode === mode ? " actif" : ""), NOMS[mode][0], () => {
           reglages.mode = mode;
           sauver();
           oublierSaisie();
+          survol = null;
+          retracer();
           dessinerModes();
-        });
+        }, NOMS[mode][1]);
         b.setAttribute("aria-pressed", String(reglages.mode === mode));
         return b;
       }),
     );
-    aide.textContent =
-      reglages.mode === "distance"
-        ? "Touchez deux points : la cote suit le pointeur après le premier. Repère vert : sommet (carré), arête (losange)."
-        : "Touchez les sommets, puis le premier sommet (ou « Terminer », ou Entrée) pour fermer la surface.";
+    aide.textContent = {
+      distance: "Touchez deux points : la cote suit le pointeur après le premier. Repère vert : sommet (carré), arête (losange).",
+      chaine: "Touchez les angles l'un après l'autre : chaque côté reçoit sa cote. Touchez le premier point pour fermer, ou « Terminer » (Entrée).",
+      contour: "Touchez une face (dessus de dalle, voile…) : chaque côté de son contour est coté. En vue de dessus, c'est le plan coté de la dalle.",
+      surface: "Touchez les sommets, puis le premier sommet (ou « Terminer », ou Entrée) pour fermer la surface.",
+    }[reglages.mode];
+    unites.replaceChildren(
+      cree("span", "mesure-unite-titre", "Unité"),
+      ...(["m", "cm", "mm"] as const).map((u) => {
+        const b = bouton("segment" + (reglages.unite === u ? " actif" : ""), u, () => {
+          reglages.unite = u;
+          sauver();
+          majTextes();
+          dessinerModes();
+        });
+        b.setAttribute("aria-pressed", String(reglages.unite === u));
+        return b;
+      }),
+    );
   };
   dessinerModes();
   section.append(
     modes,
+    unites,
     interrupteur("Orthogonale (hauteur ou horizontale)", reglages.ortho, (v) => {
       reglages.ortho = v;
       sauver();

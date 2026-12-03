@@ -2283,6 +2283,38 @@ body.selection-active .bandeau {
   fill: rgba(76, 240, 138, 0.2);
 }
 
+/* Cotes en chaîne et contours : une étiquette par côté, un peu plus discrète. */
+.cotes-chaine {
+  display: contents;
+}
+
+.cote.cote-chaine {
+  padding: 0 5px;
+  font-size: 10.5px;
+  line-height: 15px;
+}
+
+.mesure-modes .segment {
+  padding: 4px 4px;
+}
+
+.mesure-unites {
+  align-self: flex-start;
+  align-items: center;
+}
+
+.mesure-unites .segment {
+  flex: none;
+  min-width: 34px;
+  padding: 3px 8px;
+}
+
+.mesure-unite-titre {
+  padding: 0 6px 0 4px;
+  color: var(--doux);
+  font-size: 11.5px;
+}
+
 .surface-bord {
   fill: none;
   stroke: #4cf08a;

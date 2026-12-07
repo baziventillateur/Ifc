@@ -22,7 +22,7 @@ import { enregistrerDessin, enregistrerEtat } from "../etat-vue";
 import { interrupteur, note } from "./ui";
 
 type Point = { point: THREE.Vector3; classe: FRAGS.SnappingClass; p1?: THREE.Vector3; p2?: THREE.Vector3 };
-type Axe = "libre" | "hauteur" | "h1" | "h2";
+type Axe = "libre" | "hauteur" | "h1" | "h2" | "diametre";
 type Calcul = {
   a: THREE.Vector3;
   b: THREE.Vector3;
@@ -457,7 +457,7 @@ function aireDe(points: THREE.Vector3[]) {
 const perimetreDe = (points: THREE.Vector3[]) =>
   points.reduce((s, p, i) => s + p.distanceTo(points[(i + 1) % points.length]), 0);
 
-const NOMS_AXE: Record<Axe, string> = { libre: "Libre", hauteur: "Hauteur", h1: "Horizontale", h2: "Horizontale" };
+const NOMS_AXE: Record<Axe, string> = { libre: "Libre", hauteur: "Hauteur", h1: "Horizontale", h2: "Horizontale", diametre: "Diamètre" };
 /** Longueur dans l'unité choisie, décimales fixes : « 12,80 m », « 1 279,9 cm », « 12 799 mm ». */
 const FORMATS: Record<Unite, [number, Intl.NumberFormat]> = {
   m: [1, new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })],
@@ -469,7 +469,7 @@ const longueur = (v: number) => {
   return `${f.format(v * k)} ${reglages.unite in FORMATS ? reglages.unite : "m"}`;
 };
 const texteDistance = (m: { axe: Axe; valeur: number }) =>
-  `${m.axe === "hauteur" ? "↕ " : m.axe === "libre" ? "" : "↔ "}${longueur(m.valeur)}`;
+  `${m.axe === "diametre" ? "⌀ " : m.axe === "hauteur" ? "↕ " : m.axe === "libre" ? "" : "↔ "}${longueur(m.valeur)}`;
 const texteSurface = (aire: number) => `${nombre(aire)} m²`;
 
 // --- Accrochage au survol -------------------------------------------------------------
@@ -635,6 +635,8 @@ async function faceAutour(mid: string, id: number, point: THREE.Vector3, normale
   if (depart < 0 || meilleur > 0.02) return null;
   const voisin = Math.cos(THREE.MathUtils.degToRad(10));
   const general = Math.cos(THREE.MathUtils.degToRad(25));
+  const douce = Math.cos(THREE.MathUtils.degToRad(50));
+  const facettes: THREE.Vector3[] = [];
   const n0 = geo.normales[depart];
   const pris = new Uint8Array(nt);
   const file = [depart];
@@ -646,19 +648,102 @@ async function faceAutour(mid: string, id: number, point: THREE.Vector3, normale
       const b = s3[t * 3 + ((k + 1) % 3)];
       for (const u of parArete.get(a < b ? `${a}-${b}` : `${b}-${a}`) ?? []) {
         if (pris[u]) continue;
-        if (geo.normales[u].dot(geo.normales[t]) < voisin || geo.normales[u].dot(n0) < general) continue;
+        if (geo.normales[u].dot(geo.normales[t]) < voisin || geo.normales[u].dot(n0) < general) {
+          // Facette voisine à peine tournée (moins de 50°) : la face fait partie d'un fût rond.
+          const d = geo.normales[u].dot(geo.normales[t]);
+          if (d > douce && d < 0.9995) facettes.push(geo.normales[u]);
+          continue;
+        }
         pris[u] = 1;
         file.push(u);
       }
     }
   }
   const points: number[] = [];
-  for (let t = 0; t < nt; t++) if (pris[t]) points.push(...geo.points.slice(t * 9, t * 9 + 9));
-  return contourDeFace(points, Array.from({ length: points.length / 3 }, (_, i) => i));
+  // Surface courbe (fût de poteau rond, de pieu, de gaine) : les normales tournent autour d'un
+  // axe. On ne cote alors que la longueur le long de cet axe, pas les facettes.
+  let ecart = n0;
+  for (let t = 0; t < nt; t++) {
+    if (!pris[t]) continue;
+    points.push(...geo.points.slice(t * 9, t * 9 + 9));
+    if (geo.normales[t].dot(n0) < ecart.dot(n0)) ecart = geo.normales[t];
+  }
+  const boucle = contourDeFace(points, Array.from({ length: points.length / 3 }, (_, i) => i));
+  if (!boucle) return null;
+  let longueurAxe: [THREE.Vector3, THREE.Vector3] | undefined;
+  const courbe = ecart.dot(n0) < Math.cos(THREE.MathUtils.degToRad(4));
+  // Fût à facettes (peu de côtés) : la face touchée est plane, mais ses deux voisines tournent
+  // autour du même axe, une de chaque côté. Un simple pan de toiture ne remplit pas ces conditions.
+  let facette: THREE.Vector3 | null = null;
+  if (!courbe) {
+    const axes = facettes.map((f) => new THREE.Vector3().crossVectors(n0, f).normalize());
+    const i = axes.findIndex((a, k) => axes.some((b, j) => j !== k && a.dot(b) < -0.98));
+    if (i >= 0) facette = facettes[i];
+  }
+  if (courbe || facette) {
+    const axe = new THREE.Vector3().crossVectors(n0, courbe ? ecart : facette!).normalize();
+    let min = Infinity;
+    let max = -Infinity;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < points.length; i += 3) {
+      const d = v.set(points[i], points[i + 1], points[i + 2]).dot(axe);
+      min = Math.min(min, d);
+      max = Math.max(max, d);
+    }
+    // Largeur de la bande touchée : un fût à facettes est plus long que large.
+    const travers = new THREE.Vector3().crossVectors(axe, n0).normalize();
+    let l1 = Infinity;
+    let l2 = -Infinity;
+    for (let i = 0; i < points.length; i += 3) {
+      const d = v.set(points[i], points[i + 1], points[i + 2]).dot(travers);
+      l1 = Math.min(l1, d);
+      l2 = Math.max(l2, d);
+    }
+    const d0 = point.dot(axe);
+    if (max - min > 1e-3 && (courbe || max - min >= (l2 - l1) * 1.5)) longueurAxe = [point.clone().addScaledVector(axe, min - d0), point.clone().addScaledVector(axe, max - d0)];
+  }
+  return { boucle, longueurAxe };
+}
+
+/** Ce que le mode Contour propose pour une face : ses côtés, ou une seule cote bien choisie. */
+type Proposition =
+  | { genre: "contour"; boucle: THREE.Vector3[] }
+  | { genre: "cote"; boucle: THREE.Vector3[]; calcul: Calcul };
+
+/**
+ * Cote « intelligente » d'une face : un disque (bout de poteau rond, de pieu, de tube) donne
+ * son diamètre ; une surface courbe, sa seule longueur ; une face plane, tous ses côtés.
+ */
+function proposer(boucle: THREE.Vector3[], longueurAxe?: [THREE.Vector3, THREE.Vector3]): Proposition {
+  if (longueurAxe) {
+    const [a, b] = longueurAxe;
+    const vertical = Math.abs(b.clone().sub(a).normalize().y) > 0.985;
+    return { genre: "cote", boucle, calcul: { a: a.clone(), b: b.clone(), axe: vertical ? "hauteur" : "libre", valeur: a.distanceTo(b), f1: a.clone(), f2: b.clone() } };
+  }
+  const n = boucle.length;
+  if (n >= 8) {
+    const c = boucle.reduce((s, p) => s.addScaledVector(p, 1 / n), new THREE.Vector3());
+    const rayons = boucle.map((p) => p.distanceTo(c));
+    const r = rayons.reduce((s, x) => s + x, 0) / n;
+    const cotes = boucle.map((p, i) => p.distanceTo(boucle[(i + 1) % n]));
+    const moyen = cotes.reduce((s, x) => s + x, 0) / n;
+    const rond = r > 1e-3 && rayons.every((x) => Math.abs(x - r) < r * 0.06) && cotes.every((x) => x < moyen * 2.2);
+    if (rond) {
+      // Diamètre tracé à l'horizontale quand c'est possible (lisible), par le centre.
+      const normale = new THREE.Vector3().crossVectors(boucle[0].clone().sub(c), boucle[Math.floor(n / 4)].clone().sub(c)).normalize();
+      let dir = new THREE.Vector3().crossVectors(normale, new THREE.Vector3(0, 1, 0));
+      if (dir.lengthSq() < 1e-4) dir = boucle[0].clone().sub(c);
+      dir.normalize();
+      const a = c.clone().addScaledVector(dir, -r);
+      const b = c.clone().addScaledVector(dir, r);
+      return { genre: "cote", boucle, calcul: { a, b: b.clone(), axe: "diametre", valeur: 2 * r, f1: a.clone(), f2: b } };
+    }
+  }
+  return { genre: "contour", boucle };
 }
 
 /** Contour de la face visée (mode Contour), ou null hors d'une face plane. */
-async function viserFace(e: { clientX: number; clientY: number }): Promise<THREE.Vector3[] | null> {
+async function viserFace(e: { clientX: number; clientY: number }): Promise<Proposition | null> {
   const r = monde.renderer!.three.domElement.getBoundingClientRect();
   const position = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   const hit: any = await lanceur.castRay({ position, items: [], snappingClasses: [FRAGS.SnappingClass.FACE] } as any);
@@ -679,9 +764,9 @@ async function viserFace(e: { clientX: number; clientY: number }): Promise<THREE
   }
   if (mid && hit.localId != null && normale) {
     const recomposee = await faceAutour(mid, hit.localId, hit.point, normale);
-    if (recomposee) return recomposee;
+    if (recomposee) return proposer(recomposee.boucle, recomposee.longueurAxe);
   }
-  return face;
+  return face ? proposer(face) : null;
 }
 
 function tracerRepere() {
@@ -709,6 +794,7 @@ let chaine: Point[] = [];
 let apercuChaine: { trace: SVGGElement; etiquette: HTMLElement } | null = null;
 /** Mode Contour : contour de la face survolée, et son aperçu. */
 let faceSurvol: THREE.Vector3[] | null = null;
+let propositionSurvol: Proposition | null = null;
 let apercuContour: { trace: SVGGElement; etiquette: HTMLElement } | null = null;
 
 function oublierContour() {
@@ -779,7 +865,10 @@ function majApercus() {
       calque.append(etiquette);
       apercuContour = { trace: nouveauTraceSurface(true), etiquette };
     }
-    apercuContour.etiquette.textContent = `${faceSurvol.length} côtés · toucher pour coter`;
+    apercuContour.etiquette.textContent =
+      propositionSurvol?.genre === "cote"
+        ? `${propositionSurvol.calcul.axe === "diametre" ? "Diamètre" : propositionSurvol.calcul.axe === "hauteur" ? "Hauteur" : "Longueur"} ${longueur(propositionSurvol.calcul.valeur)} · toucher pour coter`
+        : `${faceSurvol.length} côtés · toucher pour coter`;
   } else if (apercuContour) oublierContour();
 }
 
@@ -812,7 +901,8 @@ canvas.addEventListener("pointermove", (e) => {
     try {
       if (reglages.mode === "contour") {
         survol = null;
-        faceSurvol = await viserFace(dernier!);
+        propositionSurvol = await viserFace(dernier!);
+        faceSurvol = propositionSurvol?.boucle ?? null;
       } else survol = await viserMesure(dernier!);
       majApercus();
       retracer();
@@ -847,13 +937,24 @@ async function toucher(e: PointerEvent) {
     (reglages.mode === "surface" && fermeture(e, polygone));
   jouerBruitage(pose ? "cote" : "cote_point");
   if (reglages.mode === "contour") {
-    const boucle = await viserFace(e);
+    const proposition = await viserFace(e);
     oublierContour();
-    if (!boucle) {
-      alerte("Touchez une face plane : dessus de dalle, voile, plancher…", 3000);
+    if (!proposition) {
+      alerte("Touchez une face : dessus de dalle, voile, plancher, poteau…", 3000);
       return;
     }
-    ajouterChaine(boucle, true, true, false);
+    if (proposition.genre === "cote") {
+      // Rond ou surface courbe : une seule cote (diamètre, hauteur ou longueur).
+      const m = proposition.calcul;
+      const etiquette = cree("div", "cote", texteDistance(m));
+      calque.append(etiquette);
+      const mesure: Distance = { type: "distance", ...m, trace: nouveauTraceDistance(), etiquette };
+      mesures.push(mesure);
+      tracerDistance(mesure.trace, mesure.etiquette, mesure);
+      dessinerListe();
+      return;
+    }
+    ajouterChaine(proposition.boucle, true, true, false);
     return;
   }
   const v = await viserMesure(e);
@@ -1265,7 +1366,7 @@ enregistrerOutil("mesure", "Mesure", "Mesurer", (section) => {
     const NOMS: Record<Mode, [string, string]> = {
       distance: ["Distance", "Une cote entre deux points"],
       chaine: ["Chaîne", "Une cote par côté, point après point"],
-      contour: ["Contour", "Toutes les cotes d'une face en un toucher"],
+      contour: ["Contour", "Toutes les cotes d'une face en un toucher ; un rond donne son diamètre, un fût sa hauteur"],
       surface: ["Surface", "Aire et périmètre"],
     };
     modes.replaceChildren(

@@ -36,7 +36,7 @@ import { brouillonExiste } from "./brouillons";
 import { suspendreEffets } from "./effets";
 import { definirPhotosDuPlan } from "./plan";
 import { nuage } from "./nuage/client";
-import { monEmail, monId, monPrenom, nomProjetCourant, projetCharge } from "./nuage/projets";
+import { monEmail, monId, monPrenom, nomProjetCourant, projetCharge, suisCreateur } from "./nuage/projets";
 import {
   INSCRIPTION_PACE,
   comptePace,
@@ -313,9 +313,12 @@ coin.addEventListener("click", () => ouvrirGalerie());
 document.getElementById("calques")?.after(coin);
 
 function majCoin() {
+  // Le coin montre mes captures ; celles des autres se voient dans « Partagées ».
+  const miennes = captures.filter(estDeMoi);
   coin.hidden = captures.length === 0;
-  const aTraiter = captures.filter((c) => c.statut === "a_traiter").length;
-  const v = captures[0] ? vignettes.get(captures[0].id) : undefined;
+  const aTraiter = miennes.filter((c) => c.statut === "a_traiter").length;
+  const premiere = miennes[0] ?? captures[0];
+  const v = premiere ? vignettes.get(premiere.id) : undefined;
   coin.innerHTML = "";
   if (v) {
     const img = cree("img", "captures-coin-img");
@@ -325,9 +328,9 @@ function majCoin() {
   } else {
     coin.innerHTML = ICONE;
   }
-  coin.append(cree("span", "captures-coin-nombre", String(aTraiter || captures.length)));
+  coin.append(cree("span", "captures-coin-nombre", String(aTraiter || miennes.length)));
   coin.classList.toggle("a-traiter", aTraiter > 0);
-  coin.setAttribute("aria-label", `Captures : ${captures.length}, dont ${aTraiter} à traiter`);
+  coin.setAttribute("aria-label", `Mes captures : ${miennes.length}, dont ${aTraiter} à traiter`);
   majIcones();
 }
 
@@ -340,6 +343,8 @@ let detail: string | null = null;
 /** Filtres de la galerie : période (aujourd'hui, 7 jours, ce mois, ou un mois « AAAA-MM »), auteur, type. */
 let periode = "tout";
 let auteurFiltre = "tous";
+/** Onglet de la galerie : mes captures (par défaut), ou celles de tout le projet. */
+let portee: "moi" | "partagees" = "moi";
 let genreFiltre: "tout" | "photo" | "capture" = "tout";
 /** Sélection en cours (mode « Sélectionner »), pour l'export vers PaceApp. */
 let choix: Set<string> | null = null;
@@ -349,17 +354,24 @@ let exportPace: null | { etape: "compte" | "destination" | "envoi" | "fin"; text
 const moisDe = (iso: string) => iso.slice(0, 7);
 const NOMS_MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 const libelleMois = (m: string) => `${NOMS_MOIS[Number(m.slice(5, 7)) - 1] ?? m} ${m.slice(0, 4)}`;
-const estDeMoi = (c: Capture) => (c.auteur ? c.auteur === monId() : !!c.locale || c.auteur_nom === monPrenom());
+// (déclarée en fonction : utilisée par le coin avant cette ligne)
+function estDeMoi(c: Capture) {
+  return c.auteur ? c.auteur === monId() : !!c.locale || c.auteur_nom === monPrenom();
+}
+/** Seuls l'auteur et le créateur du projet annotent, modifient ou suppriment une capture. */
+const modifiable = (c: Capture) => estDeMoi(c) || !projet || suisCreateur();
+/** Captures de l'onglet choisi. */
+const dansPortee = () => (portee === "moi" ? captures.filter(estDeMoi) : captures);
 
 /** Captures visibles avec les filtres choisis. */
 function capturesFiltrees() {
   const maintenant = new Date();
   const debutJour = new Date(maintenant.getFullYear(), maintenant.getMonth(), maintenant.getDate()).getTime();
-  return captures.filter((c) => {
+  return dansPortee().filter((c) => {
     if (filtre === "a_traiter" && c.statut !== "a_traiter") return false;
     if (genreFiltre !== "tout" && c.genre !== genreFiltre) return false;
-    if (auteurFiltre === "moi" && !estDeMoi(c)) return false;
-    if (auteurFiltre.startsWith("a:") && (c.auteur ?? "nom:" + c.auteur_nom) !== auteurFiltre.slice(2)) return false;
+    if (portee === "partagees" && auteurFiltre === "moi" && !estDeMoi(c)) return false;
+    if (portee === "partagees" && auteurFiltre.startsWith("a:") && (c.auteur ?? "nom:" + c.auteur_nom) !== auteurFiltre.slice(2)) return false;
     const t = new Date(c.cree_le).getTime();
     if (periode === "jour" && t < debutJour) return false;
     if (periode === "semaine" && t < debutJour - 6 * 86400e3) return false;
@@ -388,12 +400,15 @@ function menuFiltre(libelle: string, valeur: string, options: [string, string][]
 
 function barreFiltres() {
   const barre = cree("div", "captures-filtres");
-  const mois = [...new Set(captures.map((c) => moisDe(c.cree_le)))].sort().reverse();
+  const mois = [...new Set(dansPortee().map((c) => moisDe(c.cree_le)))].sort().reverse();
   const auteurs = new Map<string, string>();
   for (const c of captures) if (!estDeMoi(c)) auteurs.set(c.auteur ?? "nom:" + c.auteur_nom, c.auteur_nom || "Sans nom");
   barre.append(
     menuFiltre("Période", periode, [["tout", "Toutes dates"], ["jour", "Aujourd'hui"], ["semaine", "7 derniers jours"], ["mois", "Ce mois-ci"], ...mois.map((m): [string, string] => [m, libelleMois(m)])], (v) => (periode = v)),
-    menuFiltre("Auteur", auteurFiltre, [["tous", "Tous les auteurs"], ["moi", "Moi"], ...[...auteurs].map(([k, n]): [string, string] => ["a:" + k, n])], (v) => (auteurFiltre = v)),
+    // Tri par personne : seulement dans « Partagées ».
+    ...(portee === "partagees"
+      ? [menuFiltre("Personne", auteurFiltre, [["tous", "Toutes les personnes"], ["moi", "Moi"], ...[...auteurs].sort((a, b) => a[1].localeCompare(b[1])).map(([k, n]): [string, string] => ["a:" + k, `${n} (${captures.filter((c) => (c.auteur ?? "nom:" + c.auteur_nom) === k).length})`])], (v) => (auteurFiltre = v))]
+      : []),
     menuFiltre("Type", genreFiltre, [["tout", "Photos et captures"], ["photo", "Photos"], ["capture", "Captures"]], (v) => (genreFiltre = v as typeof genreFiltre)),
   );
   return barre;
@@ -476,8 +491,24 @@ function majGalerie(focus?: "message") {
   detail = null;
   naviguer = null;
   const entete = cree("div", "captures-entete");
-  const aTraiter = captures.filter((c) => c.statut === "a_traiter").length;
+  const aTraiter = dansPortee().filter((c) => c.statut === "a_traiter").length;
   const liste = capturesFiltrees();
+  const nbMiennes = captures.filter(estDeMoi).length;
+  const onglets = cree("div", "captures-onglets");
+  onglets.setAttribute("role", "tablist");
+  for (const [v, texte, n, aide] of [
+    ["moi", "Mes captures", nbMiennes, "Les captures et photos que j'ai prises"],
+    ["partagees", "Partagées", captures.length, "Les captures de toutes les personnes du projet, à trier par personne"],
+  ] as const) {
+    const o = bouton("captures-onglet" + (portee === v ? " actif" : ""), "", () => {
+      portee = v;
+      majGalerie();
+    }, aide);
+    o.setAttribute("role", "tab");
+    o.setAttribute("aria-selected", String(portee === v));
+    o.append(texte, cree("small", "", String(n)));
+    onglets.append(o);
+  }
   if (choix) {
     for (const id of choix) if (!captures.some((c) => c.id === id)) choix.delete(id);
     const tous = liste.length > 0 && liste.every((c) => choix!.has(c.id));
@@ -497,18 +528,18 @@ function majGalerie(focus?: "message") {
     );
   } else {
     entete.append(
-      cree("strong", "", `Captures · ${captures.length}`),
+      projet ? onglets : cree("strong", "", `Captures · ${captures.length}`),
       bouton("visite-puce" + (filtre === "a_traiter" ? " actif" : ""), `À traiter · ${aTraiter}`, () => {
         filtre = filtre === "a_traiter" ? "toutes" : "a_traiter";
         majGalerie();
       }),
-      ...(captures.length
+      ...(dansPortee().length
         ? [bouton("visite-puce", "Sélectionner", () => ((choix = new Set()), majGalerie()), "Choisir des captures, par exemple pour les exporter vers PaceApp")]
         : []),
       bouton("fermer", "✕", fermerGalerie, "Fermer"),
     );
   }
-  const nbPhotos = captures.filter((c) => c.genre === "photo").length;
+  const nbPhotos = captures.filter((c) => c.genre === "photo" && estDeMoi(c)).length;
   const options = cree("div", "captures-options");
   if (nbPhotos) {
     options.append(
@@ -535,7 +566,7 @@ function majGalerie(focus?: "message") {
       cree(
         "p",
         "captures-vide",
-        !captures.length ? "Aucune capture pour l'instant." : filtre === "a_traiter" && periode === "tout" && auteurFiltre === "tous" && genreFiltre === "tout" ? "Tout est traité." : "Aucune capture avec ces filtres.",
+        !dansPortee().length ? (portee === "moi" && captures.length ? "Vous n'avez pas encore pris de capture. Celles des autres sont dans « Partagées »." : "Aucune capture pour l'instant.") : filtre === "a_traiter" && periode === "tout" && auteurFiltre === "tous" && genreFiltre === "tout" ? "Tout est traité." : "Aucune capture avec ces filtres.",
       ),
     );
   }
@@ -1043,6 +1074,9 @@ function dessinerDetail(c: Capture, focus?: "message") {
     }
   });
   statut.title = "Toucher pour changer le statut";
+  const mienne = modifiable(c);
+  statut.disabled = !mienne;
+  if (!mienne) statut.title = "Seuls son auteur et le créateur du projet peuvent changer le statut";
 
   // Message : enregistré tout seul pendant la frappe (et en quittant la capture).
   const message = cree("textarea", "champ capture-message");
@@ -1050,6 +1084,10 @@ function dessinerDetail(c: Capture, focus?: "message") {
   message.maxLength = 2000;
   message.placeholder = "Votre message : ce qu'il faut voir, faire, corriger…";
   message.value = c.message;
+  if (!mienne) {
+    message.readOnly = true;
+    message.placeholder = `Capture de ${c.auteur_nom || "une autre personne"} : pas de message.`;
+  }
   const etatMessage = cree("span", "capture-message-etat", "");
   let minuterie = 0;
   const sauver = async () => {
@@ -1077,8 +1115,8 @@ function dessinerDetail(c: Capture, focus?: "message") {
   ligneMessage.append(statut, etatMessage);
 
   const actions = cree("div", "capture-actions");
+  if (mienne) actions.append(bouton("visite-puce", brouillonExiste(`capture:${c.id}`) ? "✏️ Reprendre le brouillon" : "✏️ Annoter", () => void annoter(c), "Crayon, flèches, bulles, texte, cadres… (modifiables ensuite)"));
   actions.append(
-    bouton("visite-puce", brouillonExiste(`capture:${c.id}`) ? "✏️ Reprendre le brouillon" : "✏️ Annoter", () => void annoter(c), "Crayon, flèches, bulles, texte, cadres… (modifiables ensuite)"),
     bouton(
       "visite-puce",
       c.genre === "photo" ? "Voir au point de vue" : "Voir dans la maquette",
@@ -1090,8 +1128,9 @@ function dessinerDetail(c: Capture, focus?: "message") {
       const b = await blobDe(c);
       if (b) telecharger(nomFichier(c, b.type), b);
     }),
-    bouton("visite-puce danger", "Supprimer", () => void supprimer(c)),
   );
+  if (mienne) actions.append(bouton("visite-puce danger", "Supprimer", () => void supprimer(c)));
+  else actions.append(cree("span", "capture-lecture", `Capture de ${c.auteur_nom || "une autre personne"} · consultation`));
 
   const infos = cree("div", "capture-infos");
   infos.append(ligneMessage, message, actions);
@@ -1512,7 +1551,8 @@ function majIcones() {
   for (const o of [...groupeIcones.children]) groupeIcones.remove(o);
   if (!iconesVisibles) return void rafraichir();
   for (const c of captures) {
-    if (c.genre !== "photo" || !c.vue) continue;
+    // Dans la maquette : mes photos seulement.
+    if (c.genre !== "photo" || !c.vue || !estDeMoi(c)) continue;
     const icone = new THREE.Group();
     icone.add(
       new THREE.LineSegments(geoTraits, matTrait),

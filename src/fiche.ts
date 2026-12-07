@@ -1,5 +1,5 @@
 // Toucher un élément : sélection, fiche d'informations et actions rapides.
-import { boiteFusion, completerTir } from "./deplacements";
+import { boiteFusion, completerTir, decalageDe, remettre } from "./deplacements";
 import { jouerBruitage } from "./sons";
 import * as THREE from "three";
 import type * as FRAGS from "@thatopen/fragments";
@@ -225,6 +225,20 @@ export async function montrerElement(idModele: string, idLocal: number, centrer 
   aide.classList.add("cache");
 
   const actions = cree("div", "fiche-actions");
+  // Élément déplacé (violet dans la vue) : on propose de le remettre à sa place.
+  const decalage = decalageDe(idModele, idLocal);
+  if (decalage) {
+    const cm = Math.round(decalage.length() * 100);
+    const info = cree("div", "fiche-deplace");
+    info.append(
+      cree("span", "", `Élément déplacé de ${cm >= 100 ? (cm / 100).toLocaleString("fr-FR", { maximumFractionDigits: 2 }) + " m" : cm + " cm"}`),
+      bouton("puce", "↩ Remettre à sa place", async () => {
+        await remettre(idsDe(idModele, idLocal));
+        if (courant) await montrerElement(courant.modele, courant.id, false, false);
+      }, "Remettre cet élément à sa place d'origine dans la maquette"),
+    );
+    actions.append(info);
+  }
   actions.append(
     bouton("puce", "Centrer", async () => cadrer(await boiteFusion(m, [idLocal]), 2.2)),
     bouton("puce", isolementActif() ? "Tout réafficher" : "Isoler", async () => {

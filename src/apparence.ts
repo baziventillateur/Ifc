@@ -45,6 +45,8 @@ export const STYLES = {
   quantites: style("#e879f9"),
   ia: style("#a78bfa"),
   remarque: style("#facc15"),
+  /** Avancement : élément en cours (bleu : l'orange est la couleur de la sélection). */
+  enCours: style("#4aa3ff"),
   /** Avancement : élément réalisé (vert doux). */
   realise: style("#6fdc8c"),
   /** Comparaison de versions : ajouté, supprimé, modifié. */

@@ -7495,3 +7495,176 @@ body.paysage.menu-visible .poignee-menu {
 .calques.replie .calque-dossier {
   display: none;
 }
+
+/* --- Outil « Suivi » de l'avancement ------------------------------------------------- */
+
+.fiche-suivi {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  gap: 4px;
+}
+
+.fiche-suivi[hidden] {
+  display: none;
+}
+
+.fiche-suivi .fiche-realise {
+  height: 22px;
+  padding: 0 7px 0 4px;
+  font-size: 11.5px;
+}
+
+.fiche-realise.en_cours.fait {
+  border-color: #2f7fd6;
+  background: #1c4f8a;
+  color: #e3f1ff;
+}
+
+.fiche-realise.en_cours.fait .fiche-realise-case {
+  border-color: #a9d4ff;
+  background: #a9d4ff;
+  color: #0b2a4d;
+}
+
+.suivi-resume .note {
+  margin: 2px 0 6px;
+}
+
+.suivi-barre {
+  appearance: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 8px;
+  width: 100%;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--texte);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+}
+
+button.suivi-barre {
+  cursor: pointer;
+}
+
+button.suivi-barre:hover .suivi-barre-nom {
+  color: var(--accent);
+}
+
+.suivi-barre-nom {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.suivi-barre-nb {
+  color: var(--doux);
+  font-variant-numeric: tabular-nums;
+}
+
+.suivi-jauge {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--voile-2);
+  overflow: hidden;
+}
+
+.suivi-jauge .fait {
+  background: #34c759;
+}
+
+.suivi-jauge .cours {
+  background: #4aa3ff;
+}
+
+.suivi-resume .suivi-barre {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.suivi-resume .suivi-jauge {
+  height: 8px;
+}
+
+.puce.suivi-fait {
+  border-color: #2f9e5f;
+  color: #34c759;
+}
+
+.puce.suivi-cours {
+  border-color: #2f7fd6;
+  color: #4aa3ff;
+}
+
+.suivi-ligne {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 0;
+  border: 0;
+  border-top: 1px solid var(--voile-2);
+  background: none;
+  color: var(--texte);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.suivi-ligne strong {
+  margin-left: auto;
+  font-weight: 600;
+}
+
+.suivi-pastille {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #34c759;
+}
+
+.suivi-pastille.en_cours {
+  background: #4aa3ff;
+}
+
+.suivi-isoler .selecteur {
+  margin-top: 5px;
+}
+
+.suivi-pied {
+  margin-top: 8px;
+}
+
+.suivi-pied .btn {
+  width: 100%;
+}
+
+/* Fiche : élément déplacé. */
+.fiche-deplace {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0 0 2px;
+  padding: 5px 8px;
+  border: 1px solid #a855f7;
+  border-radius: 8px;
+  background: rgba(168, 85, 247, 0.12);
+  font-size: 12px;
+}
+
+.fiche-deplace .puce {
+  margin-left: auto;
+  border-color: #a855f7;
+}

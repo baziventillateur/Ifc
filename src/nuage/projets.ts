@@ -1135,6 +1135,14 @@ async function mettreALaCorbeille(f: Fichier) {
 // --- Dossiers et versions ------------------------------------------------------------
 
 /** Prénom de la personne qui a déposé un fichier (« vous » pour soi). */
+/** Prénom d'une personne du projet (« vous » pour soi), pour le suivi et l'historique. */
+export function prenomDe(id: string | null | undefined) {
+  if (!id) return "";
+  if (id === etat.moi.id) return "vous";
+  const p = etat.personnes.find((x) => x.utilisateur_id === id);
+  return p ? p.prenom || p.email.split("@")[0] : "quelqu'un";
+}
+
 function deposePar(f: Fichier) {
   if (f.depose_par === etat.moi.id) return "vous";
   const p = etat.personnes.find((x) => x.utilisateur_id === f.depose_par);

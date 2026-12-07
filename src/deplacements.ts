@@ -272,6 +272,9 @@ function liberer(c: string) {
   surcouches.delete(c);
 }
 
+/** Couleur des éléments déplacés. */
+export const COULEUR_DEPLACE = new THREE.Color("#a855f7");
+
 async function construire(m: Maquette, ids: number[]) {
   const modele = m.modele;
   modele.object.updateMatrixWorld(true);
@@ -341,9 +344,13 @@ export async function synchroniser(etatDe: (m: Maquette, id: number) => EtatElem
     const etat = etatDe(m, id);
     s.groupe.userData.affiche = etat.visible;
     const st = etat.style;
-    const couleur = (st?.color as THREE.Color | undefined) ?? s.base.couleur;
+    // Sans autre style (sélection, suivi…), un élément déplacé est violet : on voit d'un coup
+    // d'œil ce qui n'est plus à sa place d'origine.
+    const couleur = (st?.color as THREE.Color | undefined) ?? COULEUR_DEPLACE;
     const opacite = st ? (st.transparent ? (st.opacity ?? 1) : 1) : s.base.opacite;
     s.materiau.color.copy(couleur);
+    // Jamais noir, même sans lumière dans la scène (styles d'affichage avec arêtes).
+    s.materiau.emissive.copy(couleur).multiplyScalar(0.55);
     s.materiau.opacity = opacite;
     s.materiau.transparent = opacite < 1;
     s.materiau.depthWrite = opacite >= 1;

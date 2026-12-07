@@ -33,6 +33,7 @@ import {
 } from "./noyau";
 import { modeClicActif, viser } from "./fiche";
 import { brouillonExiste } from "./brouillons";
+import { ecrireImage, lireImage, oublierImages } from "./cache-images";
 import { suspendreEffets } from "./effets";
 import { definirPhotosDuPlan } from "./plan";
 import { nuage } from "./nuage/client";
@@ -80,12 +81,18 @@ type Capture = {
   etat?: EtatVue | null;
   /** Annotations rééditables (éditeur), lues à la demande comme l'état. */
   annotations?: Annotations | null;
+  /** Format du fichier de vignette (webp : plus légère ; jpg : anciennes captures). */
+  vignette?: "jpg" | "webp";
+  /** Version de l'image, augmentée à chaque annotation (clé du cache de l'appareil). */
+  image_v?: number;
 };
 
 const IMAGE_MAX = 1600; // px, côté le plus long
 const PHOTO_MAX = 2048; // px, photos du chantier
 const FOCALE_DEFAUT = 24; // mm équivalent 24×36 : objectif principal d'un téléphone
 const VIGNETTE = 360;
+/** Captures montrées d'abord dans la galerie ; les suivantes par « Voir plus ». */
+const PAGE = 60;
 const SEAU = "captures";
 
 let projet: string | null = null;
@@ -109,6 +116,15 @@ function vueActuelle(): Vue {
 
 const versBlob = (c: HTMLCanvasElement, qualite: number) =>
   new Promise<Blob>((ok, ko) => c.toBlob((b) => (b ? ok(b) : ko(new Error("image"))), "image/jpeg", qualite));
+
+/** Vignette de la galerie : WebP (2 à 3 fois plus légère), JPEG si le navigateur ne sait pas. */
+async function versVignette(source: CanvasImageSource & { width: number; height: number }) {
+  const c = reduire(source, VIGNETTE);
+  const b = await new Promise<Blob | null>((ok) => c.toBlob(ok, "image/webp", 0.74));
+  return b?.type === "image/webp" ? b : versBlob(c, 0.8);
+}
+const formatDe = (b: Blob): "jpg" | "webp" => (b.type === "image/webp" ? "webp" : "jpg");
+const cheminVignette = (id: string, format: "jpg" | "webp" = "jpg") => `${projet}/${id}_v.${format}`;
 
 function reduire(source: CanvasImageSource & { width: number; height: number }, max: number) {
   const k = Math.min(1, max / Math.max(source.width, source.height));
@@ -137,7 +153,7 @@ async function capturer() {
   const largeurEcran = toile.getBoundingClientRect().width || grande.width;
   dessinerSurImage(grande.getContext("2d")!, grande.width, grande.height, grande.width / largeurEcran);
   flash();
-  const [image, petite] = await Promise.all([versBlob(grande, 0.86), versBlob(reduire(grande, VIGNETTE), 0.8)]);
+  const [image, petite] = await Promise.all([versBlob(grande, 0.86), versVignette(grande)]);
   const cap: Capture = {
     id: crypto.randomUUID(),
     genre: "capture",
@@ -165,10 +181,15 @@ async function envoyer(cap: Capture, image: Blob, petite: Blob) {
   const st = nuage.storage.from(SEAU);
   const [a, b] = await Promise.all([
     st.upload(chemin(cap.id), image, { contentType: "image/jpeg", upsert: true }),
-    st.upload(chemin(cap.id, "v"), petite, { contentType: "image/jpeg", upsert: true }),
+    st.upload(cheminVignette(cap.id, formatDe(petite)), petite, { contentType: petite.type, upsert: true }),
   ]);
   let erreur: unknown = a.error ?? b.error;
+  cap.vignette = formatDe(petite);
+  cap.image_v = 0;
   if (!erreur) {
+    // Déjà sur l'appareil : pas de téléchargement à la prochaine ouverture.
+    void ecrireImage(chemin(cap.id), 0, image);
+    void ecrireImage(cheminVignette(cap.id, cap.vignette), 0, petite);
     const { error } = await nuage.from("captures").insert({
       id: cap.id,
       genre: cap.genre,
@@ -178,6 +199,7 @@ async function envoyer(cap: Capture, image: Blob, petite: Blob) {
       largeur: cap.largeur,
       hauteur: cap.hauteur,
       etat: cap.etat ?? null,
+      vignette: cap.vignette,
     });
     erreur = error;
   }
@@ -315,10 +337,11 @@ document.getElementById("calques")?.after(coin);
 function majCoin() {
   // Le coin montre mes captures ; celles des autres se voient dans « Partagées ».
   const miennes = captures.filter(estDeMoi);
-  coin.hidden = captures.length === 0;
+  coin.hidden = captures.length === 0 && nbAutres === 0;
   const aTraiter = miennes.filter((c) => c.statut === "a_traiter").length;
   const premiere = miennes[0] ?? captures[0];
   const v = premiere ? vignettes.get(premiere.id) : undefined;
+  if (premiere && !v) void chargerVignette(premiere).then((u) => u && majCoin());
   coin.innerHTML = "";
   if (v) {
     const img = cree("img", "captures-coin-img");
@@ -343,6 +366,8 @@ let detail: string | null = null;
 /** Filtres de la galerie : période (aujourd'hui, 7 jours, ce mois, ou un mois « AAAA-MM »), auteur, type. */
 let periode = "tout";
 let auteurFiltre = "tous";
+/** Nombre de captures montrées dans la galerie (la suite par « Voir plus »). */
+let nbAffichees = PAGE;
 /** Onglet de la galerie : mes captures (par défaut), ou celles de tout le projet. */
 let portee: "moi" | "partagees" = "moi";
 let genreFiltre: "tout" | "photo" | "capture" = "tout";
@@ -393,6 +418,7 @@ function menuFiltre(libelle: string, valeur: string, options: [string, string][]
   }
   m.addEventListener("change", () => {
     changer(m.value);
+    nbAffichees = PAGE;
     majGalerie();
   });
   return m;
@@ -498,10 +524,12 @@ function majGalerie(focus?: "message") {
   onglets.setAttribute("role", "tablist");
   for (const [v, texte, n, aide] of [
     ["moi", "Mes captures", nbMiennes, "Les captures et photos que j'ai prises"],
-    ["partagees", "Partagées", captures.length, "Les captures de toutes les personnes du projet, à trier par personne"],
+    ["partagees", "Partagées", autresCharges ? captures.length : nbMiennes + nbAutres, "Les captures de toutes les personnes du projet, à trier par personne"],
   ] as const) {
     const o = bouton("captures-onglet" + (portee === v ? " actif" : ""), "", () => {
       portee = v;
+      nbAffichees = PAGE;
+      if (v === "partagees") void chargerAutres();
       majGalerie();
     }, aide);
     o.setAttribute("role", "tab");
@@ -566,11 +594,11 @@ function majGalerie(focus?: "message") {
       cree(
         "p",
         "captures-vide",
-        !dansPortee().length ? (portee === "moi" && captures.length ? "Vous n'avez pas encore pris de capture. Celles des autres sont dans « Partagées »." : "Aucune capture pour l'instant.") : filtre === "a_traiter" && periode === "tout" && auteurFiltre === "tous" && genreFiltre === "tout" ? "Tout est traité." : "Aucune capture avec ces filtres.",
+        portee === "partagees" && !autresCharges ? "Chargement des captures partagées…" : !dansPortee().length ? (portee === "moi" && captures.length ? "Vous n'avez pas encore pris de capture. Celles des autres sont dans « Partagées »." : "Aucune capture pour l'instant.") : filtre === "a_traiter" && periode === "tout" && auteurFiltre === "tous" && genreFiltre === "tout" ? "Tout est traité." : "Aucune capture avec ces filtres.",
       ),
     );
   }
-  for (const c of liste) {
+  for (const c of liste.slice(0, nbAffichees)) {
     const pris = choix?.has(c.id) ?? false;
     const carte = cree("button", "capture-carte" + (choix ? " a-choisir" : "") + (pris ? " choisie" : ""));
     carte.type = "button";
@@ -581,8 +609,7 @@ function majGalerie(focus?: "message") {
     const img = cree("img");
     img.alt = "";
     img.loading = "lazy";
-    const v = vignettes.get(c.id);
-    if (v) img.src = v;
+    montrerVignette(img, c);
     const info = cree("div", "capture-carte-info");
     if (c.genre === "photo") carte.append(cree("span", "capture-genre", "📷 Photo"));
     info.append(
@@ -599,6 +626,14 @@ function majGalerie(focus?: "message") {
       majGalerie();
     });
     grille.append(carte);
+  }
+  if (liste.length > nbAffichees) {
+    grille.append(
+      bouton("captures-plus", `Voir plus · ${liste.length - nbAffichees} autre${liste.length - nbAffichees > 1 ? "s" : ""}`, () => {
+        nbAffichees += PAGE;
+        majGalerie();
+      }),
+    );
   }
   const pied: HTMLElement[] = [];
   if (choix) {
@@ -916,14 +951,126 @@ async function telechargerChoix() {
   }
 }
 
+/** Fichier d'une capture : lu dans le cache de l'appareil, sinon téléchargé puis gardé. */
+async function fichier(cheminFichier: string, version: number) {
+  const garde = await lireImage(cheminFichier, version);
+  if (garde) return garde;
+  const { data } = await nuage.storage.from(SEAU).download(cheminFichier);
+  if (data) void ecrireImage(cheminFichier, version, data);
+  return data ?? null;
+}
+
 async function imageDe(c: Capture) {
   let url = images.get(c.id);
   if (url || c.locale || !projet) return url ?? vignettes.get(c.id) ?? "";
-  const { data } = await nuage.storage.from(SEAU).download(chemin(c.id));
+  const data = await fichier(chemin(c.id), c.image_v ?? 0);
   if (!data) return vignettes.get(c.id) ?? "";
   url = URL.createObjectURL(data);
   images.set(c.id, url);
   return url;
+}
+
+// Vignettes : chargées seulement quand elles arrivent à l'écran, quatre à la fois au plus.
+const vignettesEnCours = new Map<string, Promise<string | undefined>>();
+const file: (() => void)[] = [];
+let actifs = 0;
+function tour<T>(action: () => Promise<T>): Promise<T> {
+  return new Promise((ok, ko) => {
+    const lancer = () => {
+      actifs += 1;
+      action().then(ok, ko).finally(() => {
+        actifs -= 1;
+        file.shift()?.();
+      });
+    };
+    if (actifs < 4) lancer();
+    else file.push(lancer);
+  });
+}
+
+function chargerVignette(c: Capture): Promise<string | undefined> {
+  const deja = vignettes.get(c.id);
+  if (deja || c.locale || !projet) return Promise.resolve(deja);
+  let p = vignettesEnCours.get(c.id);
+  if (!p) {
+    const p0 = projet;
+    p = tour(async () => {
+      const format = c.vignette ?? "jpg";
+      const b = await fichier(cheminVignette(c.id, format), c.image_v ?? 0);
+      if (!b || projet !== p0) return undefined;
+      const u = URL.createObjectURL(b);
+      vignettes.set(c.id, u);
+      if (format === "jpg") alleger.push([c, b]);
+      void allegerVignettes();
+      return u;
+    }).finally(() => vignettesEnCours.delete(c.id));
+    vignettesEnCours.set(c.id, p);
+  }
+  return p;
+}
+
+const observateur =
+  typeof IntersectionObserver === "undefined"
+    ? null
+    : new IntersectionObserver(
+        (entrees) => {
+          for (const e of entrees) {
+            if (!e.isIntersecting) continue;
+            const img = e.target as HTMLImageElement;
+            observateur!.unobserve(img);
+            const c = aCharger.get(img);
+            if (c) void chargerVignette(c).then((u) => u && img.isConnected && (img.src = u));
+          }
+        },
+        { rootMargin: "250px" },
+      );
+const aCharger = new WeakMap<HTMLImageElement, Capture>();
+/** Pose la vignette d'une capture ; pas encore chargée : elle le sera en arrivant à l'écran. */
+function montrerVignette(img: HTMLImageElement, c: Capture) {
+  const u = vignettes.get(c.id);
+  if (u) return void (img.src = u);
+  if (!observateur) return void chargerVignette(c).then((v) => v && (img.src = v));
+  aCharger.set(img, c);
+  observateur.observe(img);
+}
+
+// Anciennes vignettes JPEG : refaites en WebP, une à la fois, en arrière-plan, par l'auteur
+// ou le créateur du projet (une seule fois par capture).
+const alleger: [Capture, Blob][] = [];
+let allegementEnCours = false;
+async function allegerVignettes() {
+  if (allegementEnCours) return;
+  allegementEnCours = true;
+  try {
+    while (alleger.length) {
+      const [c, jpg] = alleger.shift()!;
+      const p0 = projet;
+      if (!p0 || c.vignette === "webp" || !modifiable(c) || !captures.includes(c)) continue;
+      await new Promise((ok) => window.setTimeout(ok, 400));
+      const image = await createImageBitmap(jpg).catch(() => null);
+      if (!image) continue;
+      const webp = await versVignette(image);
+      image.close();
+      if (projet !== p0 || webp.type !== "image/webp") return;
+      if (webp.size >= jpg.size) continue;
+      const st = nuage.storage.from(SEAU);
+      const { error } = await st.upload(cheminVignette(c.id, "webp"), webp, { contentType: "image/webp", upsert: true });
+      if (error) continue;
+      const maj = await nuage.from("captures").update({ vignette: "webp" }).eq("id", c.id);
+      if (maj.error) {
+        void st.remove([cheminVignette(c.id, "webp")]);
+        continue;
+      }
+      c.vignette = "webp";
+      void ecrireImage(cheminVignette(c.id, "webp"), c.image_v ?? 0, webp);
+      void oublierImages([cheminVignette(c.id, "jpg")]);
+      void st.remove([cheminVignette(c.id, "jpg")]);
+    }
+  } catch (e) {
+    console.error("Vignettes", e);
+  } finally {
+    allegementEnCours = false;
+  }
 }
 
 /** Images d'origine (sans annotations), pour reprendre les annotations dans l'éditeur. */
@@ -933,7 +1080,7 @@ async function originalDe(c: Capture) {
   if (!c.annotations) return imageDe(c);
   const url = originaux.get(c.id);
   if (url || c.locale || !projet) return url ?? imageDe(c);
-  const { data } = await nuage.storage.from(SEAU).download(chemin(c.id, "o"));
+  const data = await fichier(chemin(c.id, "o"), 0);
   if (!data) return imageDe(c);
   const u = URL.createObjectURL(data);
   originaux.set(c.id, u);
@@ -1050,8 +1197,7 @@ function dessinerDetail(c: Capture, focus?: "message") {
     const v = cree("img");
     v.alt = "";
     v.loading = "lazy";
-    const u = vignettes.get(x.id);
-    if (u) v.src = u;
+    montrerVignette(v, x);
     b.append(v);
     if (x.genre === "photo") b.append(cree("span", "capture-vignette-genre", "📷"));
     b.addEventListener("click", () => {
@@ -1142,7 +1288,7 @@ function dessinerDetail(c: Capture, focus?: "message") {
   if (focus === "message") message.focus();
 }
 
-async function enregistrer(c: Capture, champs: Partial<Pick<Capture, "message" | "statut" | "annotations">>) {
+async function enregistrer(c: Capture, champs: Partial<Pick<Capture, "message" | "statut" | "annotations" | "image_v" | "vignette">>) {
   if (c.locale || !projet) return true;
   const { error } = await nuage
     .from("captures")
@@ -1163,7 +1309,9 @@ async function supprimer(c: Capture) {
       console.error("Capture", error);
       return alerte("Suppression impossible : seuls l'auteur et le créateur du projet peuvent la supprimer.", 4500);
     }
-    void nuage.storage.from(SEAU).remove([chemin(c.id), chemin(c.id, "v"), chemin(c.id, "o")]);
+    const fichiers = [chemin(c.id), cheminVignette(c.id, "jpg"), cheminVignette(c.id, "webp"), chemin(c.id, "o")];
+    void nuage.storage.from(SEAU).remove(fichiers);
+    void oublierImages(fichiers);
   }
   // On reste dans la visionneuse : la capture suivante prend sa place.
   const liste = capturesFiltrees();
@@ -1217,7 +1365,7 @@ async function annoter(c: Capture) {
     origine = await fetch(source).then((x) => x.blob()).catch(() => null);
     if (origine && (c.locale || !projet)) originaux.set(c.id, URL.createObjectURL(origine));
   }
-  const [image, petite] = await Promise.all([versBlob(r.image, 0.86), versBlob(reduire(r.image, VIGNETTE), 0.8)]);
+  const [image, petite] = await Promise.all([versBlob(r.image, 0.86), versVignette(r.image)]);
   for (const [m, b] of [[images, image], [vignettes, petite]] as const) {
     const ancien = m.get(c.id);
     if (ancien?.startsWith("blob:")) URL.revokeObjectURL(ancien);
@@ -1230,20 +1378,58 @@ async function annoter(c: Capture) {
   if (origine) {
     const { error } = await st.upload(chemin(c.id, "o"), origine, { contentType: "image/jpeg", upsert: true });
     if (error) console.error("Image d'origine", error);
-    else originaux.set(c.id, URL.createObjectURL(origine));
+    else {
+      originaux.set(c.id, URL.createObjectURL(origine));
+      void ecrireImage(chemin(c.id, "o"), 0, origine);
+    }
   }
+  const avant = c.vignette ?? "jpg";
+  const format = formatDe(petite);
   const [a, b] = await Promise.all([
     st.upload(chemin(c.id), image, { contentType: "image/jpeg", upsert: true }),
-    st.upload(chemin(c.id, "v"), petite, { contentType: "image/jpeg", upsert: true }),
+    st.upload(cheminVignette(c.id, format), petite, { contentType: petite.type, upsert: true }),
   ]);
   if (a.error || b.error) {
     console.error("Annotation", a.error ?? b.error);
     return alerte("L'annotation n'a pas pu être enregistrée dans le projet.", 4500);
   }
-  if (await enregistrer(c, { annotations: c.annotations })) alerte("Annotation enregistrée.", 1800);
+  // Nouvelle version de l'image : les autres appareils la retéléchargent, celui-ci l'a déjà.
+  const version = (c.image_v ?? 0) + 1;
+  if (!(await enregistrer(c, { annotations: c.annotations, image_v: version, vignette: format }))) return;
+  c.image_v = version;
+  c.vignette = format;
+  void ecrireImage(chemin(c.id), version, image);
+  void ecrireImage(cheminVignette(c.id, format), version, petite);
+  if (avant !== format) {
+    void st.remove([cheminVignette(c.id, avant)]);
+    void oublierImages([cheminVignette(c.id, avant)]);
+  }
+  alerte("Annotation enregistrée.", 1800);
 }
 
 // --- Chargement avec le projet -------------------------------------------------------------
+
+const COLONNES = "id, genre, auteur, auteur_nom, cree_le, message, statut, vue, largeur, hauteur, vignette, image_v";
+/** Captures des autres personnes : nombre (connu d'emblée) et liste (lue à la demande). */
+let nbAutres = 0;
+let autresCharges = true;
+let lectureAutres: Promise<void> | null = null;
+function chargerAutres() {
+  if (autresCharges || !projet) return Promise.resolve();
+  const id = projet;
+  lectureAutres ??= (async () => {
+    const { data, error } = await nuage.from("captures").select(COLONNES).eq("projet_id", id).neq("auteur", monId()).order("cree_le", { ascending: false }).limit(300);
+    if (projet !== id) return;
+    if (error) return void console.error("Captures", error);
+    const connues = new Set(captures.map((c) => c.id));
+    captures = [...captures, ...((data ?? []) as Capture[]).filter((c) => !connues.has(c.id))].sort((a, b) => b.cree_le.localeCompare(a.cree_le));
+    autresCharges = true;
+  })().finally(() => {
+    lectureAutres = null;
+    majGalerie();
+  });
+  return lectureAutres;
+}
 
 projetCharge.on((id) => void charger(id));
 async function charger(id: string | null) {
@@ -1254,23 +1440,19 @@ async function charger(id: string | null) {
   projet = id;
   captures = [];
   fermerGalerie();
+  autresCharges = !id;
+  nbAutres = 0;
+  alleger.length = 0;
   if (id) {
-    const { data, error } = await nuage
-      .from("captures")
-      .select("id, genre, auteur, auteur_nom, cree_le, message, statut, vue, largeur, hauteur")
-      .eq("projet_id", id)
-      .order("cree_le", { ascending: false })
-      .limit(300);
+    // Mes captures seulement ; celles des autres sont lues en ouvrant « Partagées ».
+    const [{ data, error }, { count }] = await Promise.all([
+      nuage.from("captures").select(COLONNES).eq("projet_id", id).eq("auteur", monId()).order("cree_le", { ascending: false }).limit(300),
+      nuage.from("captures").select("id", { count: "exact", head: true }).eq("projet_id", id).neq("auteur", monId()),
+    ]);
     if (projet !== id) return;
     if (error) console.error("Captures", error);
     captures = (data ?? []) as Capture[];
-    if (captures.length) {
-      const { data: urls } = await nuage.storage
-        .from(SEAU)
-        .createSignedUrls(captures.map((c) => chemin(c.id, "v")), 6 * 3600);
-      if (projet !== id) return;
-      urls?.forEach((u, i) => u.signedUrl && vignettes.set(captures[i].id, u.signedUrl));
-    }
+    nbAutres = count ?? 0;
   }
   majCoin();
 }
@@ -1432,7 +1614,7 @@ async function rangerPhoto(fichier: Blob, vue: Vue, etat: EtatVue) {
   vue.f35 = exif ?? (allonge > 1.6 ? 26 : FOCALE_DEFAUT);
   const grande = reduire(bitmap, PHOTO_MAX);
   bitmap.close();
-  const [image, petite] = await Promise.all([versBlob(grande, 0.85), versBlob(reduire(grande, VIGNETTE), 0.8)]);
+  const [image, petite] = await Promise.all([versBlob(grande, 0.85), versVignette(grande)]);
   const cap: Capture = {
     id: crypto.randomUUID(),
     genre: "photo",

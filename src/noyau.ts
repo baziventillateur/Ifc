@@ -324,6 +324,33 @@ export function telechargerCsv(nom: string, lignes: (string | number)[][]) {
   telecharger(nom, new Blob([texte], { type: "text/csv;charset=utf-8" }));
 }
 
+/** Copie une image dans le presse-papiers (en PNG, seul format accepté partout). */
+export async function copierImage(image: Blob | HTMLCanvasElement) {
+  const png = (async () => {
+    let toile: HTMLCanvasElement;
+    if (image instanceof Blob) {
+      if (image.type === "image/png") return image;
+      const b = await createImageBitmap(image);
+      toile = document.createElement("canvas");
+      toile.width = b.width;
+      toile.height = b.height;
+      toile.getContext("2d")!.drawImage(b, 0, 0);
+    } else toile = image;
+    return new Promise<Blob>((ok, ko) => toile.toBlob((x) => (x ? ok(x) : ko(new Error("image"))), "image/png"));
+  })();
+  try {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    } catch {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": await png })]);
+    }
+    return true;
+  } catch (e) {
+    console.error(e);
+    return false;
+  }
+}
+
 export function telecharger(nom: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = cree("a");

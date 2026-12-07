@@ -4340,6 +4340,12 @@ button.capture-statut.grand {
   justify-content: center;
 }
 
+.annoter-btn.actif {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-fond);
+}
+
 .annoter-btn.principal {
   background: var(--accent);
   border-color: var(--accent);
@@ -4550,6 +4556,15 @@ button.capture-statut.grand {
   .annoter-btn span,
   .annoter-titre {
     display: none;
+  }
+
+  .annoter-btn.large {
+    display: none;
+  }
+
+  .annoter-haut {
+    gap: 3px;
+    padding: 5px;
   }
 
   .annoter-aide {

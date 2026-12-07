@@ -29,6 +29,7 @@ import {
   rafraichir,
   recentrerPivot,
   telecharger,
+  copierImage,
 } from "./noyau";
 import { modeClicActif, viser } from "./fiche";
 import { brouillonExiste } from "./brouillons";
@@ -439,6 +440,16 @@ window.addEventListener("keydown", (e) => {
     naviguer(sens);
     return;
   }
+  // Visionneuse : Ctrl+C copie l'image affichée (sauf si un texte est sélectionné).
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && detail && !exportPace && !choix && !document.querySelector(".annoter")) {
+    const cible = e.target as HTMLElement | null;
+    if (cible?.closest("input, textarea, select, [contenteditable]") || String(getSelection() ?? "")) return;
+    const montree = captures.find((c) => c.id === detail);
+    if (!montree) return;
+    e.preventDefault();
+    void copier(montree);
+    return;
+  }
   if (e.key !== "Escape") return;
   if (exportPace) {
     if (exportPace.etape !== "envoi") quitterExport(exportPace.etape !== "fin");
@@ -833,6 +844,12 @@ async function blobDe(c: Capture) {
 }
 
 /** Les captures choisies : une seule, l'image ; plusieurs, un .zip (un seul enregistrement). */
+async function copier(c: Capture) {
+  const b = await blobDe(c);
+  const ok = !!b && (await copierImage(b));
+  alerte(ok ? "Image copiée avec ses annotations : collez-la où vous voulez (Ctrl+V)." : "Copie impossible dans ce navigateur : utilisez « Télécharger ».", 3500);
+}
+
 async function telechargerChoix() {
   if (!choix?.size) return;
   const liste = captures.filter((c) => choix!.has(c.id));
@@ -1068,6 +1085,7 @@ function dessinerDetail(c: Capture, focus?: "message") {
       () => void (c.genre === "photo" ? voirPhoto(c) : allerA(c)),
       "Remet la caméra et la maquette comme à la prise : maquettes affichées, transparences, éléments masqués, coupes et cotes",
     ),
+    bouton("visite-puce", "Copier", () => void copier(c), "Copier l'image avec ses annotations (Ctrl+C)"),
     bouton("visite-puce", "Télécharger", async () => {
       const b = await blobDe(c);
       if (b) telecharger(nomFichier(c, b.type), b);
@@ -1148,7 +1166,7 @@ async function annoter(c: Capture) {
   let r: Awaited<ReturnType<typeof import("./annoter").annoterImage>>;
   try {
     const { annoterImage } = await import("./annoter");
-    r = await annoterImage(source, c.annotations, `capture:${c.id}`);
+    r = await annoterImage(source, c.annotations, `capture:${c.id}`, nomFichier(c, "image/jpeg"));
   } catch (e) {
     console.error("Annotation", e);
     return alerte("L'éditeur d'annotation n'a pas pu s'ouvrir. Vérifiez la connexion et réessayez.", 4500);

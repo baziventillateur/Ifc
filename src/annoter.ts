@@ -13,7 +13,7 @@
 // Les annotations restent modifiables : elles sont gardées (formes en coordonnées de l'image)
 // à côté de l'image d'origine ; l'image annotée est recalculée à chaque enregistrement.
 import Konva from "konva";
-import { alerte } from "./noyau";
+import { alerte, copierImage, telecharger } from "./noyau";
 import { ecrireBrouillon, effacerBrouillon, lireBrouillon } from "./brouillons";
 
 export type Annotations = Record<string, unknown>;
@@ -25,12 +25,15 @@ type Bulle = Base & { t: "bulle"; x: number; y: number; texte: string; taille: n
 type Texte = Base & { t: "texte"; x: number; y: number; texte: string; taille: number; larg?: number };
 /** Image insérée (collée, déposée ou choisie) : gardée dans l'annotation, réduite pour rester légère. */
 type Photo = Base & { t: "image"; x: number; y: number; l: number; h: number; src: string };
+/** Cadre de l'image choisi à la main (agrandi ou rogné) ; absent : cadre automatique. Une seule. */
+type Zone = Base & { t: "zone"; x: number; y: number; l: number; h: number };
 type Forme =
   | (Base & { t: "crayon" | "fleche" | "trait"; pts: number[] })
   | (Base & { t: "cadre" | "ellipse" | "nuage"; x: number; y: number; l: number; h: number })
   | Texte
   | Bulle
-  | Photo;
+  | Photo
+  | Zone;
 
 const COULEURS = ["#ff3b30", "#ff8a1f", "#ffd60a", "#34c759", "#0a84ff", "#1b1f24", "#ffffff"];
 /** Épaisseurs (fin, moyen, épais) et tailles de texte, en unités d'image (voir `u`). */
@@ -112,6 +115,9 @@ async function reduire(fichier: Blob, place: number): Promise<{ src: string; l: 
   }
 }
 
+const ICONE_CADRE = '<path d="M7 3v14h14"/><path d="M3 7h14v14"/>';
+const ICONE_COPIER = '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>';
+const ICONE_TELECHARGER = '<path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 19.5h14"/>';
 const ICONE_AJUSTER = '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>';
 
 const nouvelId = () => "a" + Math.random().toString(36).slice(2, 10);
@@ -233,6 +239,7 @@ export async function annoterImage(
   source: string,
   annotations?: Annotations | null,
   cle?: string,
+  nom = "image annotée",
 ): Promise<ResultatAnnotation | null> {
   if (ouvert) return null;
   ouvert = true;
@@ -250,7 +257,7 @@ export async function annoterImage(
   }
   return new Promise((resoudre) => {
     try {
-      new Editeur(image, annotations ?? null, cle ?? null, (r) => {
+      new Editeur(image, annotations ?? null, cle ?? null, nom, (r) => {
         ouvert = false;
         resoudre(r);
       });
@@ -307,12 +314,19 @@ class Editeur {
   private readonly banque: string[] = [];
   private readonly chargees = new Map<string, HTMLImageElement>();
   private readonly champImage: HTMLInputElement;
+  /** Cadre de l'image rendue : fond blanc, contour, et poignées en mode « Cadre ». */
+  private readonly fondCadre: Konva.Rect;
+  private readonly contourCadre: Konva.Rect;
+  private readonly poigneesCadre: Konva.Transformer;
+  private readonly btnCadre: HTMLButtonElement;
+  private modeCadre = false;
   private fini = false;
 
   constructor(
     image: HTMLImageElement,
     annotations: Annotations | null,
     private readonly cle: string | null,
+    private readonly nom: string,
     private readonly terminer: (r: ResultatAnnotation | null) => void,
   ) {
     this.l = image.naturalWidth;
@@ -342,9 +356,12 @@ class Editeur {
       this.champImage.value = "";
       void this.insererImages(fichiers);
     });
-    const ajuster = this.bouton("annoter-btn icone", svg(ICONE_AJUSTER), "Ajuster à l'écran (F)", () => this.ajuster());
+    this.btnCadre = this.bouton("annoter-btn icone", svg(ICONE_CADRE), "Cadre de l'image : l'agrandir ou la rogner (il s'agrandit seul quand une annotation dépasse)", () => this.basculerCadre());
+    const copier = this.bouton("annoter-btn icone", svg(ICONE_COPIER), "Copier l'image avec ses annotations (Ctrl+C)", () => void this.copier());
+    const charger = this.bouton("annoter-btn icone", svg(ICONE_TELECHARGER), "Télécharger l'image avec ses annotations", () => this.telecharger());
+    const ajuster = this.bouton("annoter-btn icone large", svg(ICONE_AJUSTER), "Ajuster à l'écran (F)", () => this.ajuster());
     const enregistrer = this.bouton("annoter-btn principal", "Enregistrer", "Enregistrer l'annotation (Ctrl+Entrée)", () => this.enregistrer());
-    haut.append(fermer, element("strong", "annoter-titre", "Annoter"), this.bandeau, element("span", "annoter-espace"), inserer, this.champImage, this.btnAnnuler, this.btnRetablir, ajuster, enregistrer);
+    haut.append(fermer, element("strong", "annoter-titre", "Annoter"), this.bandeau, element("span", "annoter-espace"), inserer, this.champImage, this.btnCadre, copier, charger, this.btnAnnuler, this.btnRetablir, ajuster, enregistrer);
 
     const barre = element("div", "annoter-outils");
     for (const d of OUTILS) {
@@ -386,11 +403,27 @@ class Editeur {
     this.calque = new Konva.Layer();
     this.stage.add(this.calque);
     this.monde = new Konva.Group();
-    this.monde.add(new Konva.Image({ image, width: this.l, height: this.h, name: "fond" }));
+    this.fondCadre = new Konva.Rect({ fill: "#ffffff", name: "fond" });
+    this.contourCadre = new Konva.Rect({ stroke: ACCENT, strokeWidth: 1.5, dash: [8, 5], strokeScaleEnabled: false, listening: false, name: "contour" });
+    this.monde.add(this.fondCadre, new Konva.Image({ image, width: this.l, height: this.h, name: "fond" }));
     this.groupeFormes = new Konva.Group();
     this.groupePoignees = new Konva.Group();
     this.lasso = new Konva.Rect({ visible: false, fill: "rgba(255,138,31,0.08)", stroke: ACCENT, dash: [6, 4], strokeScaleEnabled: false, listening: false });
-    this.monde.add(this.groupeFormes, this.lasso);
+    this.monde.add(this.groupeFormes, this.lasso, this.contourCadre);
+    this.poigneesCadre = new Konva.Transformer({
+      rotateEnabled: false,
+      flipEnabled: false,
+      ignoreStroke: true,
+      keepRatio: false,
+      borderStroke: ACCENT,
+      borderStrokeWidth: 2,
+      anchorStroke: ACCENT,
+      anchorFill: "#ffffff",
+      anchorSize: 13,
+      anchorCornerRadius: 3,
+      boundBoxFunc: (vieux, neuf) => (Math.abs(neuf.width) < 30 || Math.abs(neuf.height) < 30 ? vieux : neuf),
+    });
+    this.poigneesCadre.on("transformend", () => this.finCadre());
     this.transformateur = new Konva.Transformer({
       rotateEnabled: false,
       flipEnabled: false,
@@ -405,7 +438,7 @@ class Editeur {
       keepRatio: false,
       boundBoxFunc: (vieux, neuf) => (Math.abs(neuf.width) < 8 || Math.abs(neuf.height) < 8 ? vieux : neuf),
     });
-    this.calque.add(this.monde, this.transformateur, this.groupePoignees);
+    this.calque.add(this.monde, this.transformateur, this.groupePoignees, this.poigneesCadre);
     this.transformateur.on("transformend", () => this.finTransformation());
 
     // Brouillon laissé la dernière fois (fermé sans enregistrer) : on le reprend.
@@ -457,6 +490,7 @@ class Editeur {
   }
 
   private choisirOutil(o: Outil) {
+    this.modeCadre = false;
     this.terminerSaisie();
     this.annulerTrace();
     this.outil = o;
@@ -525,9 +559,10 @@ class Editeur {
   private ajuster() {
     const w = this.stage.width();
     const h = this.stage.height();
-    const s = Math.min((w - 24) / this.l, (h - 24) / this.h);
+    const c = this.cadre();
+    const s = Math.min((w - 24) / c.l, (h - 24) / c.h);
     this.monde.scale({ x: s, y: s });
-    this.monde.position({ x: (w - this.l * s) / 2, y: (h - this.h * s) / 2 });
+    this.monde.position({ x: (w - c.l * s) / 2 - c.x * s, y: (h - c.h * s) / 2 - c.y * s });
     this.apresZoom();
   }
 
@@ -624,6 +659,8 @@ class Editeur {
         });
       case "bulle":
         return this.groupeBulle(f, commun);
+      case "zone":
+        return new Konva.Group({ id: f.id, listening: false });
       case "image":
         return new Konva.Image({ ...commun, x: f.x, y: f.y, width: f.l, height: f.h, image: this.imageDe(f.src) });
     }
@@ -693,12 +730,82 @@ class Editeur {
   private redessiner() {
     this.groupeFormes.destroyChildren();
     for (const f of this.formes) {
+      if (f.t === "zone") continue;
       const n = this.noeud(f);
       this.brancher(n, f);
       this.groupeFormes.add(n);
       if (this.saisie?.forme.id === f.id) this.cacherTexte(n);
     }
+    this.majCadre();
     this.majSelection();
+  }
+
+  // --- Cadre de l'image rendue -----------------------------------------------------------
+
+  /**
+   * Cadre de l'image enregistrée : celui choisi à la main, sinon l'image d'origine agrandie
+   * pour contenir toutes les annotations (une image collée à côté, par exemple).
+   */
+  private cadre(): { x: number; y: number; l: number; h: number } {
+    const z = this.formes.find((f) => f.t === "zone") as Zone | undefined;
+    if (z) return { x: z.x, y: z.y, l: z.l, h: z.h };
+    let x1 = 0;
+    let y1 = 0;
+    let x2 = this.l;
+    let y2 = this.h;
+    for (const n of this.groupeFormes.getChildren()) {
+      if (!n.visible()) continue;
+      const r = n.getClientRect({ relativeTo: this.monde, skipShadow: true });
+      if (!r.width && !r.height) continue;
+      x1 = Math.min(x1, r.x);
+      y1 = Math.min(y1, r.y);
+      x2 = Math.max(x2, r.x + r.width);
+      y2 = Math.max(y2, r.y + r.height);
+    }
+    // Garde-fou : pas plus de trois fois l'image de chaque côté.
+    x1 = Math.max(Math.floor(x1), -3 * this.l);
+    y1 = Math.max(Math.floor(y1), -3 * this.h);
+    x2 = Math.min(Math.ceil(x2), 4 * this.l);
+    y2 = Math.min(Math.ceil(y2), 4 * this.h);
+    return { x: x1, y: y1, l: x2 - x1, h: y2 - y1 };
+  }
+
+  private majCadre() {
+    const c = this.cadre();
+    const pareil = c.x === 0 && c.y === 0 && c.l === this.l && c.h === this.h;
+    this.fondCadre.setAttrs({ x: c.x, y: c.y, width: c.l, height: c.h });
+    this.contourCadre.setAttrs({ x: c.x, y: c.y, width: c.l, height: c.h, scaleX: 1, scaleY: 1, visible: !pareil || this.modeCadre, listening: this.modeCadre });
+    this.poigneesCadre.nodes(this.modeCadre ? [this.contourCadre] : []);
+    this.btnCadre.classList.toggle("actif", this.modeCadre);
+  }
+
+  /** Mode « Cadre » : poignées sur le cadre de l'image, pour l'agrandir ou la rogner. */
+  private basculerCadre() {
+    if (this.modeCadre) return this.choisirOutil("selection");
+    this.choisirOutil("selection");
+    this.choisis.clear();
+    this.modeCadre = true;
+    this.aide.textContent = "Tirez les poignées pour agrandir ou rogner l'image · double-clic : cadre automatique · Échap : terminer";
+    this.redessiner();
+  }
+
+  private finCadre() {
+    const n = this.contourCadre;
+    const x = Math.round(n.x());
+    const y = Math.round(n.y());
+    const l = Math.max(30, Math.round(n.width() * Math.abs(n.scaleX())));
+    const h = Math.max(30, Math.round(n.height() * Math.abs(n.scaleY())));
+    this.formes = this.formes.filter((f) => f.t !== "zone");
+    this.formes.push({ id: nouvelId(), t: "zone", couleur: "", ep: 0, x, y, l, h });
+    this.valider();
+    this.redessiner();
+  }
+
+  private cadreAutomatique() {
+    if (!this.formes.some((f) => f.t === "zone")) return;
+    this.formes = this.formes.filter((f) => f.t !== "zone");
+    this.valider();
+    this.redessiner();
   }
 
   /** Remplace le dessin d'une seule forme (saisie de texte en cours). */
@@ -997,6 +1104,11 @@ class Editeur {
         this.glisse = { x: p.x, y: p.y, pos: this.monde.position() };
         return;
       }
+      // Mode « Cadre » : hors des poignées, on déplace seulement la vue.
+      if (this.modeCadre) {
+        this.glisse = { x: p.x, y: p.y, pos: this.monde.position() };
+        return;
+      }
       if (this.saisie) {
         const dedans = this.formeDe(cible)?.id === this.saisie.forme.id;
         this.terminerSaisie();
@@ -1071,6 +1183,7 @@ class Editeur {
     });
 
     stage.on("pointerup pointercancel", (e) => this.relacher(e.evt as PointerEvent));
+    stage.on("dblclick dbltap", () => this.modeCadre && this.cadreAutomatique());
     window.addEventListener("pointerup", this.relacheDehors);
     window.addEventListener("keydown", this.clavier, true);
     window.addEventListener("keyup", this.clavierHaut, true);
@@ -1328,18 +1441,21 @@ class Editeur {
     } else if (ctrl && t === "y") {
       e.preventDefault();
       this.retablir();
+    } else if (ctrl && t === "c") {
+      e.preventDefault();
+      void this.copier();
     } else if (ctrl && e.key === "Enter") {
       e.preventDefault();
       this.enregistrer();
     } else if (ctrl && t === "a") {
       e.preventDefault();
       if (this.outil !== "selection") this.choisirOutil("selection");
-      for (const f of this.formes) this.choisis.add(f.id);
+      for (const f of this.formes) if (f.t !== "zone") this.choisis.add(f.id);
       this.majSelection();
     } else if (e.key === "Escape") {
       e.preventDefault();
       if (this.enCours) this.annulerTrace();
-      else if (this.outil !== "selection") this.choisirOutil("selection");
+      else if (this.modeCadre || this.outil !== "selection") this.choisirOutil("selection");
       else if (this.choisis.size) {
         this.choisis.clear();
         this.majSelection();
@@ -1469,25 +1585,56 @@ class Editeur {
     this.terminer(null);
   }
 
-  private enregistrer() {
-    this.terminerSaisie();
-    this.annulerTrace();
+  /** Image rendue à sa taille réelle (cadre compris), sans poignées ni contours. */
+  private rendre(): HTMLCanvasElement {
+    const choisis = [...this.choisis];
+    const cadre = this.modeCadre;
+    this.modeCadre = false;
     this.choisis.clear();
-    this.transformateur.nodes([]);
-    this.groupePoignees.destroyChildren();
+    this.majCadre();
+    this.majSelection();
+    this.contourCadre.visible(false);
     this.lasso.visible(false);
-    // Rendu à la taille réelle de l'image, sans poignées ni cadre de sélection.
+    const c = this.cadre();
+    // Très grande image : réduite pour rester sous 6000 px de côté.
+    const k = Math.min(1, 6000 / Math.max(c.l, c.h));
     const pos = this.monde.position();
     const ech = this.monde.scale();
     this.monde.position({ x: 0, y: 0 });
     this.monde.scale({ x: 1, y: 1 });
-    let toile: HTMLCanvasElement;
     try {
-      toile = this.monde.toCanvas({ x: 0, y: 0, width: this.l, height: this.h, pixelRatio: 1 });
+      return this.monde.toCanvas({ x: c.x, y: c.y, width: c.l, height: c.h, pixelRatio: k });
     } finally {
       this.monde.position(pos);
       this.monde.scale(ech);
+      this.modeCadre = cadre;
+      for (const id of choisis) this.choisis.add(id);
+      this.majCadre();
+      this.majSelection();
     }
+  }
+
+  private preparer() {
+    this.terminerSaisie();
+    this.annulerTrace();
+  }
+
+  private async copier() {
+    this.preparer();
+    const ok = await copierImage(this.rendre());
+    alerte(ok ? "Image copiée avec ses annotations : collez-la où vous voulez (Ctrl+V)." : "Copie impossible dans ce navigateur : utilisez « Télécharger ».", 3500);
+  }
+
+  private telecharger() {
+    this.preparer();
+    this.rendre().toBlob((b) => b && telecharger(this.nom.replace(/\.(jpe?g|png|webp)$/i, "") + ".jpg", b), "image/jpeg", 0.92);
+  }
+
+  private enregistrer() {
+    this.preparer();
+    this.modeCadre = false;
+    this.choisis.clear();
+    const toile = this.rendre();
     if (this.cle) effacerBrouillon(this.cle);
     const formes = this.degeler(this.figer());
     this.detruire();

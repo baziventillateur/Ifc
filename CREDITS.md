@@ -11,6 +11,7 @@ l'usage commercial ; les textes complets sont dans le dossier `licences/`.
 | [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) | Contrôle précis des clashs (arbres de volumes) | MIT |
 | [JSZip](https://github.com/Stuk/jszip) | Lecture et écriture des fichiers BCF | MIT (au choix avec GPLv3 ; utilisé ici sous MIT) |
 | [Konva](https://github.com/konvajs/konva) | Éditeur d'annotation des captures et des remarques : dessin, sélection, poignées (chargé à la demande) | MIT |
+| [PhotoSwipe](https://github.com/dimsemenov/PhotoSwipe) | Captures en plein écran : zoom au pincement, déplacement, glissement entre images (chargé à la demande) | MIT |
 
 ## Maquette d'exemple
 

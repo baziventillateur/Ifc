@@ -470,7 +470,8 @@ function fermerGalerie() {
 }
 
 window.addEventListener("keydown", (e) => {
-  if (!fond) return;
+  // Image en plein écran (zoom) : le clavier est à elle.
+  if (!fond || document.querySelector(".pswp")) return;
   // Visionneuse : flèches du clavier pour passer d'une capture à l'autre.
   const sens = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
   if (sens && detail && naviguer && !exportPace && !choix) {
@@ -1151,7 +1152,8 @@ function dessinerDetail(c: Capture, focus?: "message") {
   const img = cree("img", "capture-grande");
   img.alt = c.genre === "photo" ? "Photo du chantier" : "Capture";
   img.src = vignettes.get(c.id) ?? "";
-  img.title = c.genre === "photo" ? "Voir la photo au point de vue" : "Annoter la capture";
+  img.title = "Agrandir : zoom, glisser pour passer d'une image à l'autre";
+  if (c.largeur && c.hauteur) scene.style.aspectRatio = `${c.largeur} / ${c.hauteur}`;
   img.draggable = false;
   void imageDe(c).then((u) => u && detail === c.id && (img.src = u));
   let glisse: { x: number; y: number; id: number } | null = null;
@@ -1172,9 +1174,47 @@ function dessinerDetail(c: Capture, focus?: "message") {
   });
   img.addEventListener("click", () => {
     if (aGlisse) return;
-    void (c.genre === "photo" ? voirPhoto(c) : annoter(c));
+    void agrandir();
   });
-  scene.append(img);
+  /** Plein écran : zoom, déplacement, glissement d'une image à l'autre. */
+  const agrandir = async () => {
+    const { ouvrirZoom } = await import("./zoom-images");
+    await ouvrirZoom(
+      liste.map((x) => ({ vignette: images.get(x.id) ?? vignettes.get(x.id), largeur: x.largeur, hauteur: x.hauteur, charger: () => imageDe(x) })),
+      rang,
+      [
+        {
+          nom: "maquette",
+          html: "Maquette 3D",
+          titre: "Retrouver ce point de vue dans la maquette",
+          action: (i) => void (liste[i].genre === "photo" ? voirPhoto(liste[i]) : allerA(liste[i])),
+        },
+        {
+          nom: "modifier",
+          html: "✏️ Modifier",
+          titre: "Dessiner, écrire, ajouter une image sur cette capture",
+          action: (i) => {
+            const x = liste[i];
+            detail = x.id;
+            majGalerie();
+            if (modifiable(x)) void annoter(x);
+            else alerte(`Capture de ${x.auteur_nom || "une autre personne"} : seuls son auteur et le créateur du projet peuvent la modifier.`, 4500);
+          },
+        },
+      ],
+      (i) => {
+        // On retrouve dans la visionneuse la dernière image regardée.
+        if (boite && detail && liste[i] && liste[i].id !== detail) {
+          detail = liste[i].id;
+          majGalerie();
+        }
+      },
+    );
+  };
+  const loupe = bouton("capture-loupe", "", () => void agrandir(), "Agrandir : zoom et défilement des images");
+  loupe.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+  loupe.setAttribute("aria-label", "Agrandir l'image");
+  scene.append(img, loupe);
   if (c.genre === "photo") scene.append(cree("span", "capture-genre", "📷 Photo"));
   if (liste.length > 1) {
     const prec = bouton("capture-fleche gauche", "‹", () => aller(-1), "Capture précédente (←)");
@@ -1260,35 +1300,53 @@ function dessinerDetail(c: Capture, focus?: "message") {
   const ligneMessage = cree("div", "capture-message-ligne");
   ligneMessage.append(statut, etatMessage);
 
-  const actions = cree("div", "capture-actions");
-  if (mienne) actions.append(bouton("visite-puce", brouillonExiste(`capture:${c.id}`) ? "✏️ Reprendre le brouillon" : "✏️ Annoter", () => void annoter(c), "Crayon, flèches, bulles, texte, cadres… (modifiables ensuite)"));
-  actions.append(
-    bouton(
-      "visite-puce",
-      c.genre === "photo" ? "Voir au point de vue" : "Voir dans la maquette",
-      () => void (c.genre === "photo" ? voirPhoto(c) : allerA(c)),
-      "Remet la caméra et la maquette comme à la prise : maquettes affichées, transparences, éléments masqués, coupes et cotes",
-    ),
-    bouton("visite-puce", "Copier", () => void copier(c), "Copier l'image avec ses annotations (Ctrl+C)"),
-    bouton("visite-puce", "Télécharger", async () => {
+  // Accès à la maquette : le geste principal depuis une capture, en grand sous l'image.
+  const svg = (corps: string, t = 16) =>
+    `<svg viewBox="0 0 24 24" width="${t}" height="${t}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${corps}</svg>`;
+  const cta = bouton(
+    "capture-cta",
+    "",
+    () => void (c.genre === "photo" ? voirPhoto(c) : allerA(c)),
+    "Remet la caméra et la maquette comme à la prise : maquettes affichées, transparences, éléments masqués, coupes et cotes",
+  );
+  cta.innerHTML =
+    `<span class="capture-cta-icone">${svg('<path d="M12 2.8 20 7.2v9.6l-8 4.4-8-4.4V7.2Z"/><path d="M4 7.2 12 11.6l8-4.4M12 11.6v9.6"/>', 22)}</span>` +
+    `<span class="capture-cta-texte"><strong>${c.genre === "photo" ? "Voir au point de vue" : "Voir dans la maquette"}</strong><small>${c.genre === "photo" ? "La photo superposée à la maquette 3D" : "Retrouver ce point de vue en 3D"}</small></span>` +
+    `<span class="capture-cta-fleche">${svg('<path d="M5 12h14M13 6l6 6-6 6"/>', 20)}</span>`;
+  const outil = (icone: string, texte: string, action: () => void, titre: string, classe = "") => {
+    const b = bouton("capture-outil " + classe, "", action, titre);
+    b.innerHTML = svg(icone) + `<span>${texte}</span>`;
+    return b;
+  };
+  const outils = cree("div", "capture-outils");
+  if (mienne) {
+    outils.append(
+      outil('<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="M14 7l3 3"/>', brouillonExiste(`capture:${c.id}`) ? "Reprendre" : "Modifier", () => void annoter(c), brouillonExiste(`capture:${c.id}`) ? "Reprendre le brouillon de modification" : "Modifier l'image : crayon, flèches, bulles, texte, images…", "accent"),
+    );
+  }
+  outils.append(
+    outil('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>', "Copier", () => void copier(c), "Copier l'image avec ses annotations (Ctrl+C)"),
+    outil('<path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 19.5h14"/>', "Télécharger", async () => {
       const b = await blobDe(c);
       if (b) telecharger(nomFichier(c, b.type), b);
-    }),
+    }, "Télécharger l'image"),
   );
-  if (mienne) actions.append(bouton("visite-puce danger", "Supprimer", () => void supprimer(c)));
-  else actions.append(cree("span", "capture-lecture", `Capture de ${c.auteur_nom || "une autre personne"} · consultation`));
+  if (mienne) outils.append(outil('<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>', "Supprimer", () => void supprimer(c), "Supprimer la capture", "danger"));
+  const acces = cree("div", "capture-acces");
+  acces.append(cta, outils);
+  if (!mienne) acces.append(cree("span", "capture-lecture", `Capture de ${c.auteur_nom || "une autre personne"} · consultation`));
 
   const infos = cree("div", "capture-infos");
-  infos.append(ligneMessage, message, actions);
+  infos.append(ligneMessage, message);
   const colonne = cree("div", "capture-colonne");
-  colonne.append(scene, infos);
+  colonne.append(scene, acces, infos);
   const corps = cree("div", "capture-visionneuse" + (liste.length > 1 ? "" : " seule"));
   corps.append(...(liste.length > 1 ? [bande] : []), colonne);
   boite.replaceChildren(entete, corps);
   if (focus === "message") message.focus();
 }
 
-async function enregistrer(c: Capture, champs: Partial<Pick<Capture, "message" | "statut" | "annotations" | "image_v" | "vignette">>) {
+async function enregistrer(c: Capture, champs: Partial<Pick<Capture, "message" | "statut" | "annotations" | "image_v" | "vignette" | "largeur" | "hauteur">>) {
   if (c.locale || !projet) return true;
   const { error } = await nuage
     .from("captures")
@@ -1395,7 +1453,9 @@ async function annoter(c: Capture) {
   }
   // Nouvelle version de l'image : les autres appareils la retéléchargent, celui-ci l'a déjà.
   const version = (c.image_v ?? 0) + 1;
-  if (!(await enregistrer(c, { annotations: c.annotations, image_v: version, vignette: format }))) return;
+  if (!(await enregistrer(c, { annotations: c.annotations, image_v: version, vignette: format, largeur: r.image.width, hauteur: r.image.height }))) return;
+  c.largeur = r.image.width;
+  c.hauteur = r.image.height;
   c.image_v = version;
   c.vignette = format;
   void ecrireImage(chemin(c.id), version, image);

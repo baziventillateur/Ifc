@@ -4038,7 +4038,7 @@ button.capture-statut.grand {
   object-fit: contain;
   border-radius: 9px;
   background: var(--champ);
-  cursor: crosshair;
+  cursor: zoom-in;
 }
 
 .capture-message {
@@ -4257,11 +4257,18 @@ button.capture-statut.grand {
   .capture-scene {
     order: 1;
     flex: none;
-    height: 44vh;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    max-height: 46vh;
+  }
+
+  .capture-acces {
+    order: 2;
   }
 
   .capture-bande {
-    order: 2;
+    order: 3;
     flex: none;
     flex-direction: row;
     overflow-x: auto;
@@ -4273,7 +4280,7 @@ button.capture-statut.grand {
   }
 
   .capture-infos {
-    order: 3;
+    order: 4;
   }
 }
 
@@ -7667,4 +7674,197 @@ button.suivi-barre:hover .suivi-barre-nom {
 .fiche-deplace .puce {
   margin-left: auto;
   border-color: #a855f7;
+}
+
+/* --- Visionneuse de captures : accès à la maquette en grand, actions en icônes ------- */
+
+.capture-acces {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.capture-cta {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 9px 12px 9px 9px;
+  border: 0;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #ffa23f 0%, #ff8a1f 45%, #f26a0c 100%);
+  color: #1b1206;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(255, 138, 31, 0.32), 0 1px 0 rgba(255, 255, 255, 0.35) inset, 0 -2px 0 rgba(0, 0, 0, 0.12) inset;
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+
+.capture-cta:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 9px 22px rgba(255, 138, 31, 0.4), 0 1px 0 rgba(255, 255, 255, 0.35) inset, 0 -2px 0 rgba(0, 0, 0, 0.12) inset;
+}
+
+.capture-cta:active {
+  transform: translateY(1px) scale(0.99);
+}
+
+.capture-cta-icone {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(27, 18, 6, 0.88);
+  color: #ff9a3c;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+.capture-cta-texte {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.capture-cta-texte strong {
+  font-size: 15.5px;
+  font-weight: 750;
+}
+
+.capture-cta-texte small {
+  font-size: 11.5px;
+  opacity: 0.78;
+}
+
+.capture-cta-fleche {
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.capture-outils {
+  display: flex;
+  gap: 5px;
+}
+
+.capture-outil {
+  appearance: none;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 6px;
+  border: 1px solid var(--bord);
+  border-radius: 9px;
+  background: var(--voile-1);
+  color: var(--texte);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.capture-outil span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.capture-outil:hover {
+  background: var(--voile-2);
+}
+
+.capture-outil.accent {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.capture-outil.danger {
+  flex: 0 0 38px;
+  color: var(--danger);
+}
+
+.capture-outil.danger span {
+  display: none;
+}
+
+.capture-loupe {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(15, 19, 24, 0.55);
+  color: #fff;
+  cursor: pointer;
+}
+
+/* Plein écran (PhotoSwipe) : boutons « Maquette 3D » et « Modifier ». Sélecteurs renforcés :
+   la feuille de PhotoSwipe est chargée après celle-ci. */
+div.pswp {
+  --pswp-bg: #0b0e12;
+  z-index: 100000;
+}
+
+div.pswp .pswp__button--maquette,
+div.pswp .pswp__button--modifier {
+  flex: none;
+  width: auto;
+  height: 32px;
+  margin: 14px 3px 0;
+  padding: 0 10px;
+  overflow: visible;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font: 600 13px/32px system-ui, sans-serif;
+  opacity: 1;
+  white-space: nowrap;
+}
+
+div.pswp .pswp__button--maquette {
+  background: #ff8a1f;
+  color: #1b1206;
+}
+
+@media (min-width: 760px) {
+  .capture-acces {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .capture-cta {
+    flex: 0 1 340px;
+    width: auto;
+  }
+
+  .capture-outils {
+    margin-left: auto;
+  }
+
+  .capture-outil,
+  .capture-outil.danger {
+    flex: none;
+    padding: 0 11px;
+  }
+}
+
+div.pswp .pswp__counter {
+  white-space: nowrap;
 }

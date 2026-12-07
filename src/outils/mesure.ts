@@ -129,9 +129,39 @@ function nouveauTraceSurface(apercu = false) {
   return g;
 }
 
-function placerEtiquette(div: HTMLElement, p: P2 | null) {
-  div.style.display = p ? "" : "none";
-  if (p) div.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
+// Lisibilité des étiquettes, à la manière des cotes de xeokit (« labelMinAxisLength ») et des
+// visionneuses de plans : une cote dont le trait devient court à l'écran rétrécit, puis
+// disparaît ; et quand deux étiquettes se chevauchent, celle du trait le plus long reste.
+const COTE_PLEINE = 64; // px : au-delà, étiquette à taille normale
+const COTE_MIN = 26; // px : en dessous, étiquette cachée
+const ECHELLE_MIN = 0.66;
+type Pose = { div: HTMLElement; x: number; y: number; l: number; ech: number };
+let poses: Pose[] = [];
+
+/** Place une étiquette ; « l » : longueur à l'écran du trait coté (absent : toujours lisible). */
+function placerEtiquette(div: HTMLElement, p: P2 | null, l = Infinity) {
+  if (!p || l < COTE_MIN) {
+    div.style.display = "none";
+    return;
+  }
+  const ech = l >= COTE_PLEINE ? 1 : ECHELLE_MIN + ((l - COTE_MIN) / (COTE_PLEINE - COTE_MIN)) * (1 - ECHELLE_MIN);
+  div.style.display = "";
+  div.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)${ech < 1 ? ` scale(${ech.toFixed(2)})` : ""}`;
+  poses.push({ div, x: p.x, y: p.y, l, ech });
+}
+
+/** Étiquettes qui se chevauchent : on garde celle du trait le plus long, les autres s'effacent. */
+function eviterChevauchements() {
+  const gardees: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  for (const p of poses.sort((a, b) => b.l - a.l)) {
+    // Taille estimée sans interroger la mise en page (appelé à chaque image).
+    const w = ((p.div.textContent?.length ?? 6) * 6.7 + 16) * p.ech;
+    const h = 19 * p.ech;
+    const b = { x1: p.x - w / 2, y1: p.y - h / 2, x2: p.x + w / 2, y2: p.y + h / 2 };
+    if (gardees.some((g) => b.x1 < g.x2 - 2 && b.x2 > g.x1 + 2 && b.y1 < g.y2 - 2 && b.y2 > g.y1 + 2)) p.div.style.display = "none";
+    else gardees.push(b);
+  }
+  poses = [];
 }
 
 function tracerDistance(trace: SVGGElement, etiquette: HTMLElement, m: Calcul) {
@@ -167,7 +197,7 @@ function tracerDistance(trace: SVGGElement, etiquette: HTMLElement, m: Calcul) {
   const rappelUtile = m.axe !== "libre" && pa && Math.hypot(pa.x - p1.x, pa.y - p1.y) > 2;
   rappel.style.display = rappelUtile ? "" : "none";
   if (rappelUtile && pa) attr(rappel, { x1: pa.x, y1: pa.y, x2: p1.x, y2: p1.y });
-  placerEtiquette(etiquette, { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 });
+  placerEtiquette(etiquette, { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 }, longueur);
 }
 
 function tracerSurface(trace: SVGGElement, etiquette: HTMLElement, points: THREE.Vector3[], fermee: boolean) {
@@ -268,8 +298,9 @@ function tracerChaine(trace: SVGGElement, conteneur: HTMLElement, points: THREE.
     fleche(f1, s.p1, -s.dx, -s.dy, s.t);
     fleche(f2, s.p2, s.dx, s.dy, s.t);
     const e = conteneur.children[i] as HTMLElement | undefined;
-    // Côté trop court à l'écran : l'étiquette gênerait plus qu'elle n'aiderait.
-    if (e) placerEtiquette(e, s.l > 18 ? s.etiquette : null);
+    // Côté court à l'écran : étiquette réduite, puis cachée ; flèches cachées quand elles se touchent.
+    if (e) placerEtiquette(e, s.etiquette, s.l);
+    f1.style.display = f2.style.display = s.l < 12 ? "none" : "";
   });
 }
 
@@ -753,6 +784,7 @@ function majApercus() {
 }
 
 function retracer() {
+  poses = [];
   for (const m of mesures) {
     if (m.type === "distance") tracerDistance(m.trace, m.etiquette, m);
     else if (m.type === "chaine") tracerChaine(m.trace, m.etiquette, m.points, m.fermee);
@@ -762,6 +794,7 @@ function retracer() {
   if (apercuSurface) tracerSurface(apercuSurface.trace, apercuSurface.etiquette, pointsApercuSurface(), false);
   if (apercuChaine) tracerChaine(apercuChaine.trace, apercuChaine.etiquette, pointsApercuChaine(), false);
   if (apercuContour && faceSurvol) tracerSurface(apercuContour.trace, apercuContour.etiquette, faceSurvol, true);
+  eviterChevauchements();
   tracerRepere();
 }
 monde.renderer!.onAfterUpdate.add(retracer);

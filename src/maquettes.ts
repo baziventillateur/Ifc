@@ -101,13 +101,23 @@ function marquerChoisies() {
 }
 selectionModifiee.on(marquerChoisies);
 
+/** Renseignements du projet sur une maquette de la liste : dossier, et version dépassée. */
+export type InfoCalque = { chemin: string[]; rang: number; pasAJour?: () => Promise<void> | void; aide?: string };
+let infosCalque: ((id: string) => InfoCalque | null) | null = null;
+export function definirInfosCalques(f: typeof infosCalque) {
+  infosCalque = f;
+}
+export const redessinerCalques = () => dessinerCalques();
+const NON_CLASSEES = "Non classées";
+const dossiersReplies = new Set<string>();
+
 function dessinerCalques() {
   const liste = [...maquettes.values()];
   calques.hidden = liste.length === 0;
   // Repliée, la barre se range contre le bord gauche : on n'y voit plus que le nombre.
   calquesTitre.innerHTML = `<span class="calques-mot">Maquettes · </span>${liste.length}`;
   calquesListe.replaceChildren();
-  for (const m of liste) {
+  const ligne = (m: (typeof liste)[number]) => {
     const rang = cree("div", "calque");
     rang.dataset.maquette = m.id;
     rang.classList.toggle("masque", !m.modele.object.visible);
@@ -201,6 +211,53 @@ function dessinerCalques() {
         "icone" + (visible ? "" : " eteint"),
       ),
     );
+    return rang;
+  };
+
+  // Dans un projet rangé en dossiers : mêmes dossiers ici, à déplier, avec un œil par dossier.
+  const infos = new Map(liste.map((m) => [m.id, infosCalque?.(m.id) ?? null]));
+  const range = liste.some((m) => (infos.get(m.id)?.chemin.length ?? 0) > 0);
+  const tries = range ? [...liste].sort((x, y) => (infos.get(x.id)?.rang ?? 1e9) - (infos.get(y.id)?.rang ?? 1e9)) : liste;
+  let courant: string[] = [];
+  const enTete = (chemin: string[], niveau: number) => {
+    const cle = chemin.slice(0, niveau + 1).join(" › ");
+    const dedans = tries.filter((m) => (infos.get(m.id)?.chemin ?? [NON_CLASSEES]).slice(0, niveau + 1).join(" › ") === cle);
+    const ferme = dossiersReplies.has(cle);
+    const tete = cree("div", "calque-dossier" + (niveau ? " sous" : "") + (ferme ? " ferme" : ""));
+    const nom = bouton("calque-dossier-nom", "", () => {
+      if (ferme) dossiersReplies.delete(cle);
+      else dossiersReplies.add(cle);
+      dessinerCalques();
+    }, ferme ? "Déplier le dossier" : "Replier le dossier");
+    nom.setAttribute("aria-expanded", String(!ferme));
+    nom.append(cree("span", "calque-dossier-fleche", "›"), cree("span", "texte", chemin[niveau]), cree("small", "", String(dedans.length)));
+    const visibles = dedans.some((m) => m.modele.object.visible);
+    tete.append(
+      nom,
+      boutonIcone(
+        visibles ? "oeil" : "oeilBarre",
+        () => void changerVisibilite(dedans.map((m) => [m, !visibles]), `« ${chemin[niveau]} » ${visibles ? "masqué" : "affiché"}`),
+        visibles ? `Masquer tout le dossier « ${chemin[niveau]} »` : `Afficher tout le dossier « ${chemin[niveau]} »`,
+        "icone" + (visibles ? "" : " eteint"),
+      ),
+    );
+    calquesListe.append(tete);
+  };
+  for (const m of tries) {
+    const info = infos.get(m.id);
+    const chemin = range ? (info?.chemin.length ? info.chemin : [NON_CLASSEES]) : [];
+    for (let n = 0; n < chemin.length; n++) {
+      if (chemin.slice(0, n + 1).join(" › ") === courant.slice(0, n + 1).join(" › ")) continue;
+      if (!chemin.slice(0, n).some((_, i) => dossiersReplies.has(chemin.slice(0, i + 1).join(" › ")))) enTete(chemin, n);
+    }
+    courant = chemin;
+    if (chemin.some((_, i) => dossiersReplies.has(chemin.slice(0, i + 1).join(" › ")))) continue;
+    const rang = ligne(m);
+    if (chemin.length) rang.classList.add(chemin.length > 1 ? "niveau-2" : "niveau-1");
+    if (info?.pasAJour) {
+      const etiquette = bouton("calque-perimee", "Pas à jour", () => void info.pasAJour!(), info.aide ?? "Une version plus récente a été déposée : toucher pour l'afficher");
+      rang.querySelector(".calque-nom")?.after(etiquette);
+    }
     calquesListe.append(rang);
   }
   marquerChoisies();
@@ -552,11 +609,14 @@ export type MaquetteNuage = {
  * 2. version convertie gardée dans le cloud (légère, ouverte sans conversion) ;
  * 3. fichier IFC, converti ici en dernier recours (anciennes maquettes).
  */
-export async function ouvrirDepuisNuage(liste: MaquetteNuage[]) {
-  await vider(true);
+export async function ouvrirDepuisNuage(liste: MaquetteNuage[], ajout = false) {
+  // « ajout » : les maquettes s'ajoutent à celles déjà dans la vue (gestionnaire de maquettes).
+  if (!ajout) await vider(true);
   const cache = await lireTout<Enregistrement>("maquettes");
-  const noms = new Set(liste.map((l) => l.nom));
-  for (const e of cache) if (!noms.has(e.id)) await effacer("maquettes", e.id);
+  if (!ajout) {
+    const noms = new Set(liste.map((l) => l.nom));
+    for (const e of cache) if (!noms.has(e.id)) await effacer("maquettes", e.id);
+  }
 
   const total = liste.length;
   let ouvertes = 0;

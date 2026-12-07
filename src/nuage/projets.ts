@@ -17,6 +17,9 @@ import {
   chargementOccupe,
   noterVersion,
   ouvrirTemporaire,
+  definirInfosCalques,
+  redessinerCalques,
+  type InfoCalque,
   chargerExemple,
   exempleAffiche,
   ouvrirDepuisNuage,
@@ -90,6 +93,13 @@ const etat = {
   /** Toutes les versions, par série, de la plus ancienne à la plus récente. */
   versions: new Map<string, Fichier[]>(),
   dossiers: [] as Dossier[],
+  /**
+   * Maquettes que j'ai choisi de charger : série → version chargée. null : jamais choisi
+   * (premier accès : rien n'est chargé, le gestionnaire s'ouvre).
+   */
+  choix: null as Record<string, string> | null,
+  /** État des maquettes du projet à la dernière lecture (pour repérer une nouvelle version). */
+  signature: "",
   /** Taille maximale d'un fichier déposé dans ce projet. */
   plafond: OCTETS_MAX,
   personnes: [] as Personne[],
@@ -155,6 +165,11 @@ const bandeau = cree("div", "bandeau");
 bandeau.hidden = true;
 document.body.append(bandeau);
 
+// Liste de gauche : accès au gestionnaire de maquettes.
+const btnGerer = bouton("lien", "Gérer", () => ouvrirPanneau("", "maquettes"), "Gestionnaire de maquettes : choisir celles qui sont chargées, et leur version");
+btnGerer.hidden = true;
+document.getElementById("calques-pied")?.append(btnGerer);
+
 function majBandeau() {
   btnAjouter.hidden = false;
   btnProjet.textContent = etat.courant ? etat.courant.nom : "Projet";
@@ -173,7 +188,13 @@ function majBandeau() {
       ),
     );
     bandeau.append(bouton("btn principal", "Déposer une maquette", () => btnAjouter.click()));
+  } else if (affichees.size === 0) {
+    bandeau.append(
+      cree("span", "", "Aucune maquette chargée."),
+      bouton("btn principal", "Choisir les maquettes", () => ouvrirPanneau("", "maquettes"), "Ouvrir le gestionnaire de maquettes"),
+    );
   }
+  btnGerer.hidden = !etat.courant || etat.fichiers.length === 0;
   bandeau.hidden = bandeau.childElementCount === 0;
 }
 
@@ -210,10 +231,11 @@ async function chargerDetails() {
   etat.fichiers = [];
   etat.corbeille = [];
   etat.personnes = [];
+  etat.choix = null;
   etat.versions = new Map();
   etat.dossiers = [];
   if (!etat.courant) return;
-  const [{ data: f }, { data: p }, { data: d }, { data: plafond }] = await Promise.all([
+  const [{ data: f }, { data: p }, { data: d }, { data: plafond }, { data: choisi }] = await Promise.all([
     nuage
       .from("maquettes")
       .select("id, nom, chemin, taille, cree_le, supprime_le, chemin_frag, taille_frag, dossier_id, serie, remplacee_le, depose_par")
@@ -222,7 +244,10 @@ async function chargerDetails() {
     nuage.rpc("personnes_du_projet", { p: etat.courant.id }),
     nuage.from("dossiers").select("id, parent_id, nom, ordre").eq("projet_id", etat.courant.id).order("ordre").order("nom"),
     nuage.rpc("plafond_depot", { p: etat.courant.id }),
+    nuage.from("choix_maquettes").select("choix").eq("projet_id", etat.courant.id).eq("utilisateur_id", etat.moi.id).maybeSingle(),
   ]);
+  etat.choix = (choisi?.choix as Record<string, string> | undefined) ?? null;
+  etat.signature = signatureDe((f ?? []) as Fichier[]);
   const tous = ((f ?? []) as Fichier[]).map((x) => ({ ...x, serie: x.serie ?? x.id }));
   etat.fichiers = tous.filter((x) => !x.supprime_le && !x.remplacee_le);
   etat.corbeille = tous.filter((x) => x.supprime_le && !x.remplacee_le);
@@ -295,6 +320,7 @@ deplacementsModifies.on(() => {
 });
 
 async function ouvrirProjet(projet: Projet | null) {
+  versionsChargees.clear();
   modifsPretes = false;
   window.clearTimeout(minuterieModifs);
   await importerDeplacements(null);
@@ -309,26 +335,142 @@ async function ouvrirProjet(projet: Projet | null) {
   if (etat.fichiers.length === 0) {
     await chargerExemple();
   } else {
-    await ouvrirDepuisNuage(
-      etat.fichiers.map((f) => ({
-        nom: nomLocal(f.nom),
-        version: f.id,
-        date: f.cree_le,
-        frag: f.chemin_frag
-          ? async () => (await telechargerFichier(f.chemin_frag!)).arrayBuffer()
-          : undefined,
-        ifc: async () => {
-          const brut = await telechargerFichier(f.chemin);
-          return new File([f.chemin.endsWith(".gz") ? await decompresser(brut) : brut], f.nom);
-        },
-        sansFrag: createur() ? (ifc?: File) => mettreANiveau(f, ifc) : undefined,
-      })),
-    );
+    // Seulement les maquettes que j'ai choisies dans le gestionnaire.
+    const liste = aCharger();
+    await ouvrirDepuisNuage(liste.map(versNuage));
+    for (const f of liste) if (affichees.has(nomLocal(f.nom))) versionsChargees.set(nomLocal(f.nom), f.id);
   }
   await chargerModifications().catch((e) => console.error("Modifications du projet", e));
   majBandeau();
+  redessinerCalques();
   projetCharge.emit(etat.courant && etat.fichiers.length > 0 ? etat.courant.id : null);
+  // Premier accès au projet : on choisit ses maquettes.
+  if (etat.courant && etat.fichiers.length > 0 && !etat.choix && membre()) {
+    ouvrirPanneau("Cochez les maquettes (ou les dossiers) à charger dans votre vue, puis « Charger ».", "maquettes");
+  }
 }
+
+// --- Gestionnaire de maquettes : chacun charge celles qu'il veut ---------------------------
+
+/** Maquette du cloud chargée sous chaque nom dans la vue (nom → identifiant de la version). */
+const versionsChargees = new Map<string, string>();
+const membre = () => !!etat.courant && etat.projets.some((p) => p.id === etat.courant!.id);
+const signatureDe = (liste: Fichier[]) => liste.map((f) => `${f.id}${f.remplacee_le ? "r" : ""}${f.supprime_le ? "s" : ""}`).sort().join("|");
+
+function versNuage(f: Fichier) {
+  return {
+    nom: nomLocal(f.nom),
+    version: f.id,
+    date: f.cree_le,
+    frag: f.chemin_frag ? async () => (await telechargerFichier(f.chemin_frag!)).arrayBuffer() : undefined,
+    ifc: async () => {
+      const brut = await telechargerFichier(f.chemin);
+      return new File([f.chemin.endsWith(".gz") ? await decompresser(brut) : brut], f.nom);
+    },
+    sansFrag: createur() && !f.remplacee_le ? (ifc?: File) => mettreANiveau(f, ifc) : undefined,
+  };
+}
+
+/** Version choisie d'une série (à défaut, ou si elle a disparu : l'actuelle). */
+function versionChoisie(serie: string, id: string | undefined) {
+  const versions = (etat.versions.get(serie) ?? []).filter((v) => !v.supprime_le);
+  return versions.find((v) => v.id === id) ?? versions.find((v) => !v.remplacee_le) ?? null;
+}
+
+/** Maquettes à charger pour moi. Accès administrateur à un projet d'un autre : toutes. */
+function aCharger(): Fichier[] {
+  if (!etat.choix) return membre() ? [] : etat.fichiers;
+  const liste: Fichier[] = [];
+  for (const [serie, id] of Object.entries(etat.choix)) {
+    const f = versionChoisie(serie, id);
+    if (f) liste.push(f);
+  }
+  return liste.sort((a, b) => a.cree_le.localeCompare(b.cree_le));
+}
+
+async function enregistrerChoix(choix: Record<string, string>) {
+  etat.choix = choix;
+  if (!etat.courant || !membre()) return;
+  const { error } = await nuage
+    .from("choix_maquettes")
+    .upsert({ projet_id: etat.courant.id, choix, maj_le: new Date().toISOString() }, { onConflict: "projet_id,utilisateur_id" });
+  if (error) console.error("Choix des maquettes", error);
+}
+
+/** Met la vue en accord avec mon choix : retire ce qui n'y est plus, charge ce qui manque. */
+async function appliquerChoix() {
+  if (!etat.courant) return;
+  if (chargementOccupe()) return alerte("Une maquette est en cours de chargement : attendez la fin.");
+  const voulu = aCharger();
+  const parNom = new Map(voulu.map((f) => [nomLocal(f.nom), f]));
+  await terminerComparaison();
+  const essai = exempleAffiche();
+  for (const [nom, id] of [...versionsChargees]) {
+    if (parNom.get(nom)?.id === id && affichees.has(nom)) continue;
+    if (affichees.has(nom)) await retirer(nom);
+    versionsChargees.delete(nom);
+  }
+  const manque = voulu.filter((f) => !versionsChargees.has(nomLocal(f.nom)));
+  if (manque.length) {
+    await ouvrirDepuisNuage(manque.map(versNuage), !essai);
+    for (const f of manque) if (affichees.has(nomLocal(f.nom))) versionsChargees.set(nomLocal(f.nom), f.id);
+    await chargerModifications().catch((e) => console.error("Modifications du projet", e));
+  }
+  majBandeau();
+  redessinerCalques();
+}
+
+/** Passe à la version actuelle d'une maquette chargée dans une version dépassée. */
+async function actualiser(serie: string) {
+  const actuelle = versionChoisie(serie, undefined);
+  if (!actuelle) return;
+  await enregistrerChoix({ ...(etat.choix ?? {}), [serie]: actuelle.id });
+  await appliquerChoix();
+  alerte(`« ${nomLocal(actuelle.nom)} » est à jour (version ${numeroDe(actuelle)}).`, 3500);
+}
+
+/** Dossier et fraîcheur d'une maquette de la liste de gauche. */
+function infoCalque(nom: string): InfoCalque | null {
+  const id = versionsChargees.get(nom);
+  if (!id || !etat.courant) return null;
+  let f: Fichier | undefined;
+  for (const versions of etat.versions.values()) if ((f = versions.find((v) => v.id === id))) break;
+  if (!f) return null;
+  const dossier = etat.dossiers.find((d) => d.id === f!.dossier_id);
+  const parent = dossier?.parent_id ? etat.dossiers.find((d) => d.id === dossier.parent_id) : undefined;
+  const chemin = dossier ? (parent ? [parent.nom, dossier.nom] : [dossier.nom]) : [];
+  const ordre = sousDossiers(null).flatMap((r) => [r, ...sousDossiers(r.id)]);
+  const rang = dossier ? ordre.indexOf(dossier) : ordre.length;
+  if (!f.remplacee_le) return { chemin, rang };
+  const actuelle = versionChoisie(f.serie, undefined);
+  const serie = f.serie;
+  return {
+    chemin,
+    rang,
+    pasAJour: () => actualiser(serie),
+    aide: `Version ${numeroDe(f)} chargée. ${actuelle ? `La version ${numeroDe(actuelle)}, déposée le ${jour(actuelle.cree_le)} par ${deposePar(actuelle)}, est disponible : ` : ""}toucher pour actualiser.`,
+  };
+}
+definirInfosCalques(infoCalque);
+
+// Nouvelle version déposée par quelqu'un pendant que NexBim est ouvert : l'étiquette « Pas à
+// jour » apparaît d'elle-même (vérification légère toutes les deux minutes, écran allumé).
+let derniereVerif = 0;
+async function verifierVersions() {
+  const projet = etat.courant;
+  if (!projet || document.visibilityState !== "visible" || depotEnCours || Date.now() - derniereVerif < 30_000) return;
+  derniereVerif = Date.now();
+  const { data, error } = await nuage.from("maquettes").select("id, remplacee_le, supprime_le").eq("projet_id", projet.id);
+  if (error || etat.courant !== projet || signatureDe((data ?? []) as Fichier[]) === etat.signature) return;
+  const avant = new Set([...versionsChargees].filter(([nom]) => infoCalque(nom)?.pasAJour).map(([nom]) => nom));
+  await chargerDetails();
+  redessinerCalques();
+  const nouvelles = [...versionsChargees.keys()].filter((nom) => infoCalque(nom)?.pasAJour && !avant.has(nom));
+  if (nouvelles.length) alerte(`Nouvelle version de « ${nouvelles[0]} »${nouvelles.length > 1 ? ` et de ${nouvelles.length - 1} autre(s)` : ""} : touchez « Pas à jour » dans la liste des maquettes pour l'afficher.`, 9000);
+  if (!fond.hidden && modale.classList.contains("projet")) redessiner();
+}
+window.setInterval(() => void verifierVersions(), 120_000);
+document.addEventListener("visibilitychange", () => void verifierVersions());
 
 async function telechargerFichier(chemin: string) {
   const { data, error } = await nuage.storage.from("maquettes").download(chemin);
@@ -571,7 +713,12 @@ export async function deposer(fichiers: File[], cible: Cible = {}) {
           .select("id")
           .single();
         erreur = ligne.error;
-        if (!erreur && ligne.data) await noterVersion(local, ligne.data.id);
+        if (!erreur && ligne.data) {
+          await noterVersion(local, ligne.data.id);
+          // Ce que je dépose est chargé chez moi.
+          versionsChargees.set(local, ligne.data.id);
+          await enregistrerChoix({ ...(etat.choix ?? {}), [remplacee?.serie ?? ligne.data.id]: ligne.data.id });
+        }
         if (!erreur && remplacee) versionAjoutee = true;
       }
       if (erreur) await nuage.storage.from("maquettes").remove([chemin, cheminFrag]);
@@ -589,7 +736,10 @@ export async function deposer(fichiers: File[], cible: Cible = {}) {
     const ancien = nomLocal(remplacee.nom);
     if (versionAjoutee) {
       // L'ancienne version quitte la vue (si son fichier portait un autre nom).
-      if (nomLocal(retenus[0].name) !== ancien && affichees.has(ancien)) await retirer(ancien);
+      if (nomLocal(retenus[0].name) !== ancien) {
+        if (affichees.has(ancien)) await retirer(ancien);
+        versionsChargees.delete(ancien);
+      }
       for (const id of [...affichees.keys()]) if (id.startsWith(`${ancien} · v`)) await retirer(id);
     } else if (!affichees.has(ancien)) {
       // Échec : on remet la maquette en place.
@@ -600,6 +750,7 @@ export async function deposer(fichiers: File[], cible: Cible = {}) {
   }
   await chargerDetails();
   majBandeau();
+  redessinerCalques();
   if (affichees.size === 0) await chargerExemple();
   if (refus.length > 0) alerte(`Non enregistré dans le projet — ${refus.join(" · ")}`, 15000);
   else if (versionAjoutee && remplacee) {
@@ -680,6 +831,8 @@ const vuePanneau = {
   filtre: "",
   /** Maquettes dont le détail est déplié. */
   details: new Set<string>(),
+  /** Choix en cours de modification dans le gestionnaire (pas encore appliqué). */
+  brouillon: null as Record<string, string> | null,
   /** Dossiers repliés. */
   dossiersFermes: new Set<string>(),
   /** Saisie d'un nom de dossier en cours : nouveau (dans « parent ») ou renommage. */
@@ -967,6 +1120,11 @@ async function mettreALaCorbeille(f: Fichier) {
   await terminerComparaison();
   const local = nomLocal(f.nom);
   for (const id of [...affichees.keys()]) if (id === local || id.startsWith(`${local} · v`)) await retirer(id);
+  versionsChargees.delete(local);
+  if (etat.choix && f.serie in etat.choix) {
+    const { [f.serie]: _retiree, ...reste } = etat.choix;
+    await enregistrerChoix(reste);
+  }
   vuePanneau.details.delete(f.id);
   await chargerDetails();
   if (affichees.size === 0) await chargerExemple();
@@ -1051,30 +1209,9 @@ async function ouvrirVersion(f: Fichier): Promise<string | null> {
   return affichees.has(id) ? id : null;
 }
 
-async function fermerVersion(f: Fichier, actuelle: Fichier) {
-  await terminerComparaison();
-  const id = idVersion(f);
-  if (affichees.has(id)) await retirer(id);
-  const courante = nomLocal(actuelle.nom);
-  if (affichees.has(courante)) await afficherMaquettes([courante], true);
-}
-
-async function consulterVersion(f: Fichier, actuelle: Fichier) {
-  await terminerComparaison();
-  fermer();
-  const id = await ouvrirVersion(f);
-  if (!id) return;
-  const courante = nomLocal(actuelle.nom);
-  if (affichees.has(courante)) await afficherMaquettes([courante], false);
-  alerte(
-    `Version ${numeroDe(f)} du ${jour(f.cree_le)} affichée à la place de l'actuelle. Pour revenir : Projet → la maquette → « Fermer cette version ».`,
-    9000,
-  );
-}
-
 async function comparerVersion(f: Fichier, actuelle: Fichier) {
   const courante = nomLocal(actuelle.nom);
-  if (!affichees.has(courante)) return alerte("La version actuelle n'est pas chargée dans la vue.");
+  if (versionsChargees.get(courante) !== actuelle.id || !affichees.has(courante)) return alerte("Chargez d'abord la version actuelle de cette maquette pour la comparer.", 4500);
   fermer();
   const id = await ouvrirVersion(f);
   if (!id) return;
@@ -1090,6 +1227,13 @@ async function comparerVersion(f: Fichier, actuelle: Fichier) {
   } finally {
     attente(null);
   }
+}
+
+/** Choix affiché dans le gestionnaire : celui en cours de modification, sinon l'enregistré. */
+const coche = (): Record<string, string> => vuePanneau.brouillon ?? etat.choix ?? {};
+function modifier(action: (c: Record<string, string>) => void) {
+  vuePanneau.brouillon = { ...coche() };
+  action(vuePanneau.brouillon);
 }
 
 function ongletMaquettes(zone: HTMLElement, projet: Projet) {
@@ -1196,6 +1340,26 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
     repli.append(avecIcone("pj-chevron" + (ferme ? "" : " ouvert"), ICO.chevron));
     if (d) repli.append(avecIcone("pj-dossier-ico", ICO.dossier));
     repli.append(cree("span", "pj-dossier-nom", d?.nom ?? titreLibre), cree("small", "pj-dossier-nb", String(total)));
+    const toutes = d ? etat.fichiers.filter((f) => f.dossier_id === d.id || sousDossiers(d.id).some((x) => x.id === f.dossier_id)) : maquettes;
+    if (toutes.length) {
+      const nb = toutes.filter((f) => f.serie in coche()).length;
+      const tout = cree("input", "pj-coche");
+      tout.type = "checkbox";
+      tout.checked = nb === toutes.length;
+      tout.indeterminate = nb > 0 && nb < toutes.length;
+      tout.title = tout.checked ? "Tout décocher dans ce dossier" : "Charger toutes les maquettes de ce dossier";
+      tout.setAttribute("aria-label", `Charger tout « ${d?.nom ?? titreLibre} »`);
+      tout.addEventListener("change", () => {
+        modifier((c) => {
+          for (const f of toutes) {
+            if (!tout.checked) delete c[f.serie];
+            else if (!(f.serie in c)) c[f.serie] = f.id;
+          }
+        });
+        remplir();
+      });
+      tete.append(tout);
+    }
     tete.append(repli);
     const actions = cree("div", "pj-dossier-actions");
     if (d && peutDeposer) {
@@ -1240,7 +1404,7 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
     return bloc;
   }
 
-  function remplir() {
+  let remplir = () => {
     arbre.replaceChildren();
     const filtre = sansAccents(vuePanneau.filtre.trim());
     const garde = (f: Fichier) => !filtre || sansAccents(f.nom).includes(filtre);
@@ -1276,6 +1440,38 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
     }
     if (filtre && !arbre.childElementCount) arbre.append(cree("p", "pj-aucun", "Aucune maquette ne correspond."));
   }
+  const appliquer = cree("div", "pj-appliquer");
+  zone.append(appliquer);
+  const majAppliquer = () => {
+    const b = vuePanneau.brouillon;
+    const change = !!b && JSON.stringify(Object.entries(b).sort()) !== JSON.stringify(Object.entries(etat.choix ?? {}).sort());
+    appliquer.hidden = !change && !!etat.choix;
+    appliquer.replaceChildren();
+    if (appliquer.hidden) return;
+    const choisies = Object.entries(coche()).map(([serie, id]) => versionChoisie(serie, id)).filter((f): f is Fichier => !!f);
+    const poids = choisies.reduce((n, f) => n + (f.taille_frag ?? f.taille), 0);
+    appliquer.append(cree("span", "", choisies.length ? `${pluriel(choisies.length, "maquette")} dans ma vue · ${taille(poids)}` : "Cochez les maquettes à charger"));
+    if (b && etat.choix) {
+      appliquer.append(bouton("btn", "Annuler", () => {
+        vuePanneau.brouillon = null;
+        remplir();
+      }));
+    }
+    const ok = bouton("btn principal", "Charger", async () => {
+      const c = { ...coche() };
+      vuePanneau.brouillon = null;
+      fermer();
+      await enregistrerChoix(c);
+      await appliquerChoix();
+    }, "Enregistrer mon choix et mettre la vue à jour");
+    ok.disabled = !change && !choisies.length;
+    appliquer.append(ok);
+  };
+  const remplirArbre = remplir;
+  remplir = () => {
+    remplirArbre();
+    majAppliquer();
+  };
   remplir();
 
   const pied = cree("div", "pj-pied");
@@ -1317,20 +1513,28 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
     cree("small", "", `v${versions.length} · ${taille(f.taille)} · ${dateCourte(f.cree_le)} · par ${deposePar(f)}`),
   );
   deplier.append(avecIcone("pj-chevron" + (ouverte ? " ouvert" : ""), ICO.chevron), pastille, texte);
-  tete.append(deplier);
+  const charger = cree("input", "pj-coche");
+  charger.type = "checkbox";
+  charger.checked = f.serie in coche();
+  charger.title = charger.checked ? "Chargée dans ma vue : décocher pour la retirer" : "Cocher pour charger cette maquette dans ma vue";
+  charger.setAttribute("aria-label", `Charger « ${nomLocal(f.nom)} »`);
+  charger.addEventListener("change", () => {
+    modifier((c) => {
+      if (charger.checked) c[f.serie] = f.id;
+      else delete c[f.serie];
+    });
+    remplir();
+  });
+  const choisie = coche()[f.serie];
+  if (choisie && choisie !== f.id) {
+    const ancienne = versions.find((x) => x.id === choisie);
+    if (ancienne) texte.append(cree("small", "pj-ancienne", `Ancienne version choisie : v${numeroDe(ancienne)} du ${jour(ancienne.cree_le)}`));
+  }
+  tete.append(charger, deplier);
   const nouvelle = bouton("pj-mini accent", "", () => choisirFichier({ version: f }), "Déposer une nouvelle version : elle remplace celle-ci, qui reste consultable");
   nouvelle.innerHTML = ICO.version;
   nouvelle.append(cree("span", "", "Version"));
   tete.append(nouvelle);
-  if (m) {
-    const visible = m.modele.object.visible;
-    const oeil = bouton("pj-oeil" + (visible ? " actif" : ""), "", async () => {
-      await afficherMaquettes([m.id], !visible);
-      remplir();
-    }, visible ? "Masquer dans la vue" : "Afficher dans la vue");
-    oeil.append(icone(visible ? "oeil" : "oeilBarre"));
-    tete.append(oeil);
-  }
   rang.append(tete);
   if (ouverte) {
     const det = cree("div", "pj-details");
@@ -1347,18 +1551,15 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
         cree("small", "", `${jour(v.cree_le)} · par ${deposePar(v)} · ${taille(v.taille)}`),
       );
       const actions = cree("span", "pj-version-actions");
+      if (coche()[f.serie] === v.id) actions.append(cree("span", "pj-version-choisie", "✓ choisie"));
+      else {
+        actions.append(bouton("lien", "Charger", () => {
+          modifier((c) => (c[f.serie] = v.id));
+          remplir();
+        }, actuelle ? "Charger la version actuelle dans ma vue" : "Charger cette ancienne version dans ma vue, à la place de l'actuelle"));
+      }
       if (!actuelle) {
-        if (affichees.has(idVersion(v))) {
-          actions.append(bouton("lien", "Fermer cette version", async () => {
-            await fermerVersion(v, f);
-            remplir();
-          }, "Retirer cette ancienne version de la vue et réafficher l'actuelle"));
-        } else {
-          actions.append(
-            bouton("lien", "Ouvrir", () => void consulterVersion(v, f), "Afficher cette version en 3D à la place de l'actuelle"),
-            bouton("lien", "Comparer", () => void comparerVersion(v, f), "Voir ce qui a été ajouté, supprimé ou modifié depuis cette version"),
-          );
-        }
+        actions.append(bouton("lien", "Comparer", () => void comparerVersion(v, f), "Voir ce qui a été ajouté, supprimé ou modifié depuis cette version"));
         if (createur()) {
           actions.append(bouton("lien", "Restaurer", async () => {
             const oui = await confirmer(
@@ -1369,6 +1570,7 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
             if (!oui) return redessiner();
             const { error } = await nuage.rpc("restaurer_version", { m: v.id });
             if (error) return alerte(messageErreur(error));
+            if (etat.choix && f.serie in etat.choix) await enregistrerChoix({ ...etat.choix, [f.serie]: v.id });
             await terminerComparaison();
             vuePanneau.details.delete(f.id);
             vuePanneau.details.add(v.id);

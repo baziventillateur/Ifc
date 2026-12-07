@@ -7,6 +7,8 @@
 //   redimensionner ; Suppr pour l'effacer ; glisser dans le vide pour en choisir plusieurs).
 // - Ctrl+Z / Ctrl+Y (ou Ctrl+Maj+Z) : annuler / rétablir, aussi par les boutons.
 // - Molette ou pincement : zoom ; glisser à deux doigts, clic du milieu ou Espace : déplacer.
+// - Image : bouton « Image », collage (Ctrl+V) ou dépôt sur la vue ; elle se déplace et se
+//   redimensionne comme les autres annotations.
 // - Fermer sans enregistrer garde un brouillon sur l'appareil, repris à la réouverture.
 // Les annotations restent modifiables : elles sont gardées (formes en coordonnées de l'image)
 // à côté de l'image d'origine ; l'image annotée est recalculée à chaque enregistrement.
@@ -21,11 +23,14 @@ type Outil = "selection" | "crayon" | "fleche" | "trait" | "cadre" | "ellipse" |
 type Base = { id: string; couleur: string; ep: number };
 type Bulle = Base & { t: "bulle"; x: number; y: number; texte: string; taille: number; larg?: number; px: number; py: number };
 type Texte = Base & { t: "texte"; x: number; y: number; texte: string; taille: number; larg?: number };
+/** Image insérée (collée, déposée ou choisie) : gardée dans l'annotation, réduite pour rester légère. */
+type Photo = Base & { t: "image"; x: number; y: number; l: number; h: number; src: string };
 type Forme =
   | (Base & { t: "crayon" | "fleche" | "trait"; pts: number[] })
   | (Base & { t: "cadre" | "ellipse" | "nuage"; x: number; y: number; l: number; h: number })
   | Texte
-  | Bulle;
+  | Bulle
+  | Photo;
 
 const COULEURS = ["#ff3b30", "#ff8a1f", "#ffd60a", "#34c759", "#0a84ff", "#1b1f24", "#ffffff"];
 /** Épaisseurs (fin, moyen, épais) et tailles de texte, en unités d'image (voir `u`). */
@@ -64,6 +69,49 @@ const ICONE_ANNULER = '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h
 const ICONE_RETABLIR = '<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>';
 const ICONE_FERMER = '<path d="M6 6l12 12M18 6L6 18"/>';
 const ICONE_SUPPRIMER = '<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>';
+const ICONE_IMAGE = '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4.5 17 5-5 3.5 3.5 2.5-2.5 4 4"/>';
+/** Place totale des images insérées dans une annotation (caractères), et par image. */
+const PLACE_IMAGES = 300_000;
+const PLACE_IMAGE = 140_000;
+
+/** Réduit une image pour qu'elle tienne dans « place » caractères (WebP, sinon JPEG). */
+async function reduire(fichier: Blob, place: number): Promise<{ src: string; l: number; h: number } | null> {
+  const adresse = URL.createObjectURL(fichier);
+  try {
+    const img = new Image();
+    await new Promise<void>((ok, ko) => {
+      img.onload = () => ok();
+      img.onerror = () => ko(new Error("image"));
+      img.src = adresse;
+    });
+    if (!img.naturalWidth || !img.naturalHeight) return null;
+    let cote = Math.min(1400, Math.max(img.naturalWidth, img.naturalHeight));
+    for (let essai = 0; essai < 12; essai++) {
+      const k = cote / Math.max(img.naturalWidth, img.naturalHeight);
+      const toile = document.createElement("canvas");
+      toile.width = Math.max(1, Math.round(img.naturalWidth * k));
+      toile.height = Math.max(1, Math.round(img.naturalHeight * k));
+      const ctx = toile.getContext("2d")!;
+      let src = toile.toDataURL("image/webp", 0.8);
+      const webp = src.startsWith("data:image/webp");
+      if (!webp) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, toile.width, toile.height);
+      }
+      ctx.drawImage(img, 0, 0, toile.width, toile.height);
+      src = webp ? toile.toDataURL("image/webp", 0.8) : toile.toDataURL("image/jpeg", 0.8);
+      if (src.length <= place) return { src, l: img.naturalWidth, h: img.naturalHeight };
+      cote = Math.round(cote * 0.8);
+      if (cote < 48) break;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(adresse);
+  }
+}
+
 const ICONE_AJUSTER = '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>';
 
 const nouvelId = () => "a" + Math.random().toString(36).slice(2, 10);
@@ -255,6 +303,10 @@ class Editeur {
   private espace = false;
   private deplacement: { ids: string[]; depart: Map<string, { x: number; y: number }> } | null = null;
   private readonly observateur: ResizeObserver;
+  /** Images insérées : contenu rangé à part (l'historique ne garde qu'un repère), et images chargées. */
+  private readonly banque: string[] = [];
+  private readonly chargees = new Map<string, HTMLImageElement>();
+  private readonly champImage: HTMLInputElement;
   private fini = false;
 
   constructor(
@@ -267,7 +319,7 @@ class Editeur {
     this.h = image.naturalHeight;
     this.u = Math.max(this.l, this.h) / 1000;
     this.formes = formesDe(annotations, this.l);
-    this.initial = JSON.stringify(this.formes);
+    this.initial = this.figer();
 
     // --- Interface
     this.ecran = element("div", "annoter");
@@ -279,9 +331,20 @@ class Editeur {
     this.bandeau.hidden = true;
     this.btnAnnuler = this.bouton("annoter-btn icone", svg(ICONE_ANNULER), "Annuler (Ctrl+Z)", () => this.annuler());
     this.btnRetablir = this.bouton("annoter-btn icone", svg(ICONE_RETABLIR), "Rétablir (Ctrl+Y)", () => this.retablir());
+    const inserer = this.bouton("annoter-btn", svg(ICONE_IMAGE, 16) + "<span>Image</span>", "Insérer une image (ou la coller : Ctrl+V, ou la déposer sur la vue)", () => this.champImage.click());
+    this.champImage = element("input");
+    this.champImage.type = "file";
+    this.champImage.accept = "image/*";
+    this.champImage.multiple = true;
+    this.champImage.hidden = true;
+    this.champImage.addEventListener("change", () => {
+      const fichiers = [...(this.champImage.files ?? [])];
+      this.champImage.value = "";
+      void this.insererImages(fichiers);
+    });
     const ajuster = this.bouton("annoter-btn icone", svg(ICONE_AJUSTER), "Ajuster à l'écran (F)", () => this.ajuster());
     const enregistrer = this.bouton("annoter-btn principal", "Enregistrer", "Enregistrer l'annotation (Ctrl+Entrée)", () => this.enregistrer());
-    haut.append(fermer, element("strong", "annoter-titre", "Annoter"), this.bandeau, element("span", "annoter-espace"), this.btnAnnuler, this.btnRetablir, ajuster, enregistrer);
+    haut.append(fermer, element("strong", "annoter-titre", "Annoter"), this.bandeau, element("span", "annoter-espace"), inserer, this.champImage, this.btnAnnuler, this.btnRetablir, ajuster, enregistrer);
 
     const barre = element("div", "annoter-outils");
     for (const d of OUTILS) {
@@ -347,11 +410,11 @@ class Editeur {
 
     // Brouillon laissé la dernière fois (fermé sans enregistrer) : on le reprend.
     const brouillon = cle ? lireBrouillon(cle) : null;
-    if (brouillon && JSON.stringify(brouillon.formes) !== this.initial) {
+    if (brouillon && this.figer(brouillon.formes as Forme[]) !== this.initial) {
       this.formes = brouillon.formes as Forme[];
       this.montrerBandeau();
     }
-    this.historique = [JSON.stringify(this.formes)];
+    this.historique = [this.figer()];
 
     this.ecouter();
     this.observateur = new ResizeObserver(() => this.redimensionner());
@@ -384,7 +447,7 @@ class Editeur {
     abandon.type = "button";
     abandon.addEventListener("click", () => {
       if (this.cle) effacerBrouillon(this.cle);
-      this.formes = JSON.parse(this.initial);
+      this.formes = this.degeler(this.initial);
       this.choisis.clear();
       this.valider();
       this.redessiner();
@@ -405,7 +468,7 @@ class Editeur {
     this.curseur();
     this.aide.textContent =
       o === "selection"
-        ? "Touchez une annotation pour la choisir, la déplacer ou la redimensionner · Suppr : effacer · glisser dans le vide : en choisir plusieurs · double-clic sur un texte : le modifier"
+        ? "Touchez une annotation pour la choisir, la déplacer ou la redimensionner · Suppr : effacer · glisser dans le vide : en choisir plusieurs · double-clic sur un texte : le modifier · Ctrl+V : coller une image"
         : o === "bulle"
           ? "Touchez l'endroit à désigner, glissez jusqu'à la place de la bulle, puis écrivez · Échap : sélection"
           : o === "texte"
@@ -561,6 +624,8 @@ class Editeur {
         });
       case "bulle":
         return this.groupeBulle(f, commun);
+      case "image":
+        return new Konva.Image({ ...commun, x: f.x, y: f.y, width: f.l, height: f.h, image: this.imageDe(f.src) });
     }
   }
 
@@ -739,7 +804,7 @@ class Editeur {
           pts.push(arrondi(p.x), arrondi(p.y));
         }
         f.pts = pts;
-      } else if (f.t === "cadre" || f.t === "nuage") {
+      } else if (f.t === "cadre" || f.t === "nuage" || f.t === "image") {
         f.x = n.x();
         f.y = n.y();
         f.l = Math.max(4, f.l * sx);
@@ -772,9 +837,10 @@ class Editeur {
     const sansCadre = !!seule && (seule.t === "trait" || seule.t === "fleche");
     this.transformateur.nodes(this.outil === "selection" && !this.saisie && !sansCadre ? noeuds : []);
     this.transformateur.resizeEnabled(!this.formesChoisies().some((f) => f.t === "bulle"));
-    this.transformateur.keepRatio(seule?.t === "texte");
+    const proportions = seule?.t === "texte" || seule?.t === "image";
+    this.transformateur.keepRatio(proportions);
     this.transformateur.enabledAnchors(
-      seule?.t === "texte"
+      proportions
         ? ["top-left", "top-right", "bottom-left", "bottom-right"]
         : ["top-left", "top-center", "top-right", "middle-right", "middle-left", "bottom-left", "bottom-center", "bottom-right"],
     );
@@ -842,7 +908,7 @@ class Editeur {
   // --- Historique et brouillon -----------------------------------------------------------
 
   private valider() {
-    const j = JSON.stringify(this.formes);
+    const j = this.figer();
     if (j !== this.historique[this.position]) {
       this.historique = this.historique.slice(0, this.position + 1);
       this.historique.push(j);
@@ -863,7 +929,7 @@ class Editeur {
     this.annulerTrace();
     if (position < 0 || position >= this.historique.length) return;
     this.position = position;
-    this.formes = JSON.parse(this.historique[position]);
+    this.formes = this.degeler(this.historique[position]);
     this.choisis.clear();
     this.garderBrouillon(this.historique[position]);
     this.redessiner();
@@ -1008,6 +1074,12 @@ class Editeur {
     window.addEventListener("pointerup", this.relacheDehors);
     window.addEventListener("keydown", this.clavier, true);
     window.addEventListener("keyup", this.clavierHaut, true);
+    window.addEventListener("paste", this.coller, true);
+    this.zone.addEventListener("dragover", (e) => e.preventDefault());
+    this.zone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      void this.insererImages([...(e.dataTransfer?.files ?? [])]);
+    });
   }
 
   private relacher(evt: PointerEvent) {
@@ -1307,10 +1379,89 @@ class Editeur {
 
   // --- Fin ----------------------------------------------------------------------------------
 
+  // --- Images insérées ------------------------------------------------------------------
+
+  /** Formes en texte, pour l'historique : le contenu des images est remplacé par un repère. */
+  private figer(formes: Forme[] = this.formes) {
+    return JSON.stringify(formes, (cle, v) => {
+      if (cle !== "src" || typeof v !== "string") return v;
+      let i = this.banque.indexOf(v);
+      if (i < 0) i = this.banque.push(v) - 1;
+      return `@${i}`;
+    });
+  }
+
+  private degeler(texte: string): Forme[] {
+    return JSON.parse(texte, (cle, v) => (cle === "src" && typeof v === "string" && v.startsWith("@") ? (this.banque[+v.slice(1)] ?? "") : v));
+  }
+
+  /** Image chargée d'une forme ; pas encore prête (annotation rouverte) : redessin à l'arrivée. */
+  private imageDe(src: string) {
+    let img = this.chargees.get(src);
+    if (!img) {
+      img = new Image();
+      img.onload = () => !this.fini && this.redessiner();
+      img.src = src;
+      this.chargees.set(src, img);
+    }
+    return img;
+  }
+
+  private coller = (e: ClipboardEvent) => {
+    const fichiers = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (!fichiers.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void this.insererImages(fichiers);
+  };
+
+  /** Pose des images au milieu de la vue, sélectionnées, prêtes à être déplacées. */
+  private async insererImages(fichiers: File[]) {
+    const images = fichiers.filter((f) => f.type.startsWith("image/"));
+    if (!images.length) {
+      if (fichiers.length) alerte("Ce fichier n'est pas une image.", 3000);
+      return;
+    }
+    this.terminerSaisie();
+    this.annulerTrace();
+    const poses: string[] = [];
+    let refus = 0;
+    for (const fichier of images) {
+      const prise = this.formes.reduce((n, f) => n + (f.t === "image" ? f.src.length : 0), 0);
+      const place = Math.min(PLACE_IMAGE, PLACE_IMAGES - prise);
+      const r = place > 12_000 ? await reduire(fichier, place) : null;
+      if (this.fini) return;
+      if (!r) {
+        refus += 1;
+        continue;
+      }
+      const img = new Image();
+      img.src = r.src;
+      await img.decode().catch(() => undefined);
+      this.chargees.set(r.src, img);
+      // Au plus 45 % de la vue, sans dépasser la taille d'origine à l'échelle de l'image.
+      const vue = { l: this.stage.width() / this.monde.scaleX(), h: this.stage.height() / this.monde.scaleX() };
+      const k = Math.min((vue.l * 0.45) / r.l, (vue.h * 0.45) / r.h, (this.l * 0.6) / r.l, (this.h * 0.6) / r.h);
+      const l = r.l * k;
+      const h = r.h * k;
+      const centre = this.versImage({ x: this.stage.width() / 2, y: this.stage.height() / 2 });
+      const decalage = poses.length * 24 * this.u;
+      const f: Photo = { id: nouvelId(), t: "image", couleur: this.couleur, ep: 0, x: centre.x - l / 2 + decalage, y: centre.y - h / 2 + decalage, l, h, src: r.src };
+      this.formes.push(f);
+      poses.push(f.id);
+    }
+    if (refus) alerte(poses.length || refus < images.length ? "Plus de place pour d'autres images dans cette annotation." : "Image illisible, ou plus de place pour des images dans cette annotation.", 4500);
+    if (!poses.length) return;
+    this.valider();
+    this.choisirOutil("selection");
+    for (const id of poses) this.choisis.add(id);
+    this.majSelection();
+  }
+
   private fermer() {
     this.terminerSaisie();
     this.annulerTrace();
-    if (this.cle && JSON.stringify(this.formes) !== this.initial) {
+    if (this.cle && this.figer() !== this.initial) {
       ecrireBrouillon(this.cle, this.formes);
       alerte("Annotation gardée en brouillon : rouvrez « Annoter » pour la reprendre et l'enregistrer.", 4500);
     }
@@ -1338,7 +1489,7 @@ class Editeur {
       this.monde.scale(ech);
     }
     if (this.cle) effacerBrouillon(this.cle);
-    const formes = JSON.parse(JSON.stringify(this.formes)) as Forme[];
+    const formes = this.degeler(this.figer());
     this.detruire();
     this.terminer({ image: toile, annotations: formes.length ? { v: 2, l: this.l, h: this.h, formes } : null });
   }
@@ -1348,6 +1499,7 @@ class Editeur {
     this.fini = true;
     window.removeEventListener("keydown", this.clavier, true);
     window.removeEventListener("keyup", this.clavierHaut, true);
+    window.removeEventListener("paste", this.coller, true);
     window.removeEventListener("pointerup", this.relacheDehors);
     this.observateur.disconnect();
     this.stage.destroy();

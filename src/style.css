@@ -4553,6 +4553,11 @@ button.capture-statut.grand {
   }
 
   .annoter-aide {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    max-width: none;
+    border-radius: 8px;
     font-size: 10px;
   }
 }

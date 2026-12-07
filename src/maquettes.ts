@@ -433,6 +433,15 @@ function idUnique(nom: string) {
 type Enregistrement = { id: string; ordre: number; date: string; version?: string; donnees: ArrayBuffer };
 
 /** Version convertie (.frag) d'une maquette affichée, prête à être envoyée ou gardée. */
+/** Ouvre une maquette en plus des autres, sans la garder sur l'appareil (ancienne version). */
+export async function ouvrirTemporaire(id: string, donnees: ArrayBuffer) {
+  await fragments.core.load(donnees, { modelId: id });
+  caleGrille();
+  await appliquerApparence();
+  await appliquerVisibilite();
+  changement.emit();
+}
+
 export async function bufferDe(id: string) {
   const m = maquettes.get(id);
   if (!m) throw new Error(`Maquette absente : ${id}`);

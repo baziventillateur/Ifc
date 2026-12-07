@@ -7007,3 +7007,263 @@ body.paysage.menu-visible .poignee-menu {
   resize: vertical;
   font: inherit;
 }
+
+/* --- Projet : dossiers de maquettes (2 niveaux) et versions ------------------------- */
+
+.pj-arbre {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pj-dossier {
+  border: 1px solid var(--bord);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.pj-dossier.sous {
+  margin: 5px 6px 5px 14px;
+  border-radius: 6px;
+}
+
+.pj-dossier-tete {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 5px 0 3px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.pj-dossier.sous > .pj-dossier-tete {
+  background: var(--voile-1);
+}
+
+.pj-dossier-tete .pj-repli {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.pj-dossier-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+
+.pj-dossier-nom {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pj-dossier-nb {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--voile-2);
+  color: var(--doux);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.pj-dossier-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.pj-mini {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  min-width: 24px;
+  justify-content: center;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--doux);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pj-mini:hover {
+  background: var(--voile-2);
+  color: var(--texte);
+}
+
+.pj-mini.accent {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.pj-mini.danger:hover {
+  color: var(--danger);
+}
+
+.pj-dossier-corps > .pj-ligne:first-child {
+  border-top: 1px solid var(--bord);
+}
+
+.pj-dossier-corps > .pj-aucun {
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--bord);
+  font-size: 11px;
+  color: var(--doux);
+}
+
+.pj-dossier-saisie {
+  display: flex;
+  gap: 5px;
+  padding: 5px 6px;
+}
+
+.pj-dossier-saisie input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--champ);
+  color: var(--texte);
+  font: inherit;
+  font-size: 12px;
+}
+
+.pj-dossier-saisie .btn {
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.pj-versions {
+  display: flex;
+  flex-direction: column;
+}
+
+.pj-versions-titre {
+  margin-bottom: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--doux);
+}
+
+.pj-version {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 3px 0;
+  border-top: 1px solid var(--bord);
+  font-size: 11.5px;
+}
+
+.pj-version-texte {
+  flex: 1;
+  min-width: 120px;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.pj-version-texte small {
+  color: var(--doux);
+}
+
+.pj-version.actuelle strong {
+  color: var(--accent);
+}
+
+.pj-version-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.pj-ranger-etiquette {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--doux);
+}
+
+.pj-ranger {
+  flex: 1;
+  min-width: 0;
+  max-width: 220px;
+  height: 26px;
+  border: 1px solid var(--bord);
+  border-radius: 6px;
+  background: var(--champ);
+  color: var(--texte);
+  font: inherit;
+  font-size: 11.5px;
+}
+
+/* Comparaison de deux versions : résultat en bas de la vue. */
+.comparaison {
+  position: fixed;
+  left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: calc(100vw - 16px);
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--bord);
+  border-radius: 10px;
+  background: var(--panneau-plein);
+  box-shadow: var(--ombre);
+  font-size: 12px;
+}
+
+.comparaison[hidden] {
+  display: none;
+}
+
+.comparaison-puce {
+  appearance: none;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 99px;
+  color: #fff;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.comparaison-puce.cmp-ajoute {
+  background: #16a34a;
+}
+
+.comparaison-puce.cmp-modifie {
+  background: #2563eb;
+}
+
+.comparaison-puce.cmp-supprime {
+  background: #dc2626;
+}
+
+.comparaison .btn {
+  padding: 4px 10px;
+}

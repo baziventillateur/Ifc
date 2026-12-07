@@ -16,6 +16,7 @@ import {
   bufferDe,
   chargementOccupe,
   noterVersion,
+  ouvrirTemporaire,
   chargerExemple,
   exempleAffiche,
   ouvrirDepuisNuage,
@@ -47,6 +48,7 @@ import {
   lieuChange,
 } from "./appli";
 import { modeVisite } from "../navigation";
+import { comparer, terminerComparaison } from "./comparer";
 
 type Projet = { id: string; nom: string; proprietaire: string };
 type Fichier = {
@@ -58,7 +60,16 @@ type Fichier = {
   supprime_le: string | null;
   chemin_frag: string | null;
   taille_frag: number | null;
+  /** Dossier où la maquette est rangée (null : non classée). */
+  dossier_id: string | null;
+  /** Identifiant commun à toutes les versions d'une même maquette. */
+  serie: string;
+  /** Date à laquelle une version plus récente l'a remplacée (null : version actuelle). */
+  remplacee_le: string | null;
+  depose_par: string;
 };
+/** Dossier de maquettes : dossier principal (parent null) ou sous-dossier (lot). */
+type Dossier = { id: string; parent_id: string | null; nom: string; ordre: number };
 /** Tous les fichiers d'une maquette dans le stockage (IFC et version convertie). */
 const cheminsDe = (f: Fichier) => [f.chemin, f.chemin_frag].filter((c): c is string => !!c);
 const CORBEILLE_JOURS = 60;
@@ -73,8 +84,14 @@ const etat = {
   /** Administrateur : projets des autres comptes, chargés à la demande (« + »). */
   autres: null as ProjetAutre[] | null,
   courant: null as Projet | null,
+  /** Maquettes en cours (dernière version de chacune). */
   fichiers: [] as Fichier[],
   corbeille: [] as Fichier[],
+  /** Toutes les versions, par série, de la plus ancienne à la plus récente. */
+  versions: new Map<string, Fichier[]>(),
+  dossiers: [] as Dossier[],
+  /** Taille maximale d'un fichier déposé dans ce projet. */
+  plafond: OCTETS_MAX,
   personnes: [] as Personne[],
 };
 
@@ -139,7 +156,7 @@ bandeau.hidden = true;
 document.body.append(bandeau);
 
 function majBandeau() {
-  btnAjouter.hidden = !!etat.courant && !createur();
+  btnAjouter.hidden = false;
   btnProjet.textContent = etat.courant ? etat.courant.nom : "Projet";
   bandeau.replaceChildren();
   if (!etat.courant) {
@@ -152,10 +169,10 @@ function majBandeau() {
       cree(
         "span",
         "",
-        createur() ? "Projet vide : voici la maquette d'essai." : "Ce projet n'a pas encore de maquette.",
+        "Projet vide : voici la maquette d'essai.",
       ),
     );
-    if (createur()) bandeau.append(bouton("btn principal", "Déposer une maquette", () => btnAjouter.click()));
+    bandeau.append(bouton("btn principal", "Déposer une maquette", () => btnAjouter.click()));
   }
   bandeau.hidden = bandeau.childElementCount === 0;
 }
@@ -170,7 +187,10 @@ function messageErreur(e: { message?: string; code?: string; statut?: number } |
   if (e?.statut === 413 || /maximum allowed size|payload too large/i.test(m) || m.includes("TAILLE_MAX"))
     return etat.admin
       ? "refusé par le stockage : la limite d'envoi de Supabase (Storage → Settings → Upload file size limit) est plus basse que ce fichier."
-      : `fichier trop lourd (${taille(OCTETS_MAX)} maximum).`;
+      : `fichier trop lourd (${taille(etat.plafond)} maximum).`;
+  if (m.includes("MAQUETTE_INCONNUE")) return "cette maquette n'existe plus dans le projet.";
+  if (m.includes("DOSSIER_INCONNU")) return "ce dossier n'existe plus.";
+  if (m.includes("LIMITE_DOSSIERS")) return "Trop de dossiers dans ce projet.";
   // L'administrateur voit le message exact, pour pouvoir diagnostiquer.
   if (etat.admin && m) return `échec (${e?.statut ?? e?.code ?? "?"}) : ${m.slice(0, 160)}`;
   return "L'opération a échoué. Réessayez.";
@@ -190,18 +210,28 @@ async function chargerDetails() {
   etat.fichiers = [];
   etat.corbeille = [];
   etat.personnes = [];
+  etat.versions = new Map();
+  etat.dossiers = [];
   if (!etat.courant) return;
-  const [{ data: f }, { data: p }] = await Promise.all([
+  const [{ data: f }, { data: p }, { data: d }, { data: plafond }] = await Promise.all([
     nuage
       .from("maquettes")
-      .select("id, nom, chemin, taille, cree_le, supprime_le, chemin_frag, taille_frag")
+      .select("id, nom, chemin, taille, cree_le, supprime_le, chemin_frag, taille_frag, dossier_id, serie, remplacee_le, depose_par")
       .eq("projet_id", etat.courant.id)
       .order("cree_le"),
     nuage.rpc("personnes_du_projet", { p: etat.courant.id }),
+    nuage.from("dossiers").select("id, parent_id, nom, ordre").eq("projet_id", etat.courant.id).order("ordre").order("nom"),
+    nuage.rpc("plafond_depot", { p: etat.courant.id }),
   ]);
-  const tous = (f ?? []) as Fichier[];
-  etat.fichiers = tous.filter((x) => !x.supprime_le);
-  etat.corbeille = tous.filter((x) => x.supprime_le);
+  const tous = ((f ?? []) as Fichier[]).map((x) => ({ ...x, serie: x.serie ?? x.id }));
+  etat.fichiers = tous.filter((x) => !x.supprime_le && !x.remplacee_le);
+  etat.corbeille = tous.filter((x) => x.supprime_le && !x.remplacee_le);
+  for (const x of tous) {
+    if (!etat.versions.has(x.serie)) etat.versions.set(x.serie, []);
+    etat.versions.get(x.serie)!.push(x);
+  }
+  etat.dossiers = (d ?? []) as Dossier[];
+  etat.plafond = typeof plafond === "number" && plafond > 0 ? plafond : etat.admin ? OCTETS_MAX_ADMIN : OCTETS_MAX;
   etat.personnes = (p ?? []) as Personne[];
 }
 
@@ -399,7 +429,7 @@ export async function demarrerNuage(utilisateur: User) {
   await ouvrirProjet(cible ?? etat.projets[0] ?? null);
   if (voulu && !parLien) alerte("Ce projet n'est plus partagé avec vous.", 5000);
   else if (parLien && parLien.proprietaire !== etat.moi.id)
-    alerte(`Projet « ${parLien.nom} » ouvert, en lecture seule.`, 4000);
+    alerte(`Projet « ${parLien.nom} » ouvert.`, 4000);
   // Présence (panneau admin), propositions d'installer l'appli et d'activer les notifications,
   // et accueil animé pour un compte qui n'a encore jamais vu NexBim.
   demarrerAppli(() => [modeVisite() ? "visite" : etat.courant ? "maquette" : "projets", etat.courant?.nom ?? ""]);
@@ -414,8 +444,8 @@ export function demanderDepot() {
     ouvrirPanneau();
     return false;
   }
-  if (!createur()) {
-    alerte("Lecture seule : seul le créateur du projet peut déposer des maquettes.");
+  if (!etat.projets.some((p) => p.id === etat.courant!.id)) {
+    alerte("Accès administrateur : ce projet se consulte en lecture seule.");
     return false;
   }
   if (etat.fichiers.length >= MAQUETTES_MAX) {
@@ -427,28 +457,54 @@ export function demanderDepot() {
 
 let depotEnCours = false;
 
-export async function deposer(fichiers: File[]) {
+/** Où va le dépôt : dans un dossier, ou comme nouvelle version d'une maquette. */
+type Cible = { dossier?: string | null; version?: Fichier };
+
+// Dépôt ciblé (dossier ou nouvelle version) : son propre sélecteur de fichier.
+const champCible = cree("input");
+champCible.type = "file";
+champCible.accept = ".ifc";
+champCible.hidden = true;
+champCible.id = "fichier-cible";
+document.body.append(champCible);
+let cibleEnAttente: Cible = {};
+champCible.addEventListener("change", () => {
+  const fichiers = [...(champCible.files ?? [])];
+  champCible.value = "";
+  if (fichiers.length > 0) void deposer(fichiers, cibleEnAttente);
+});
+function choisirFichier(cible: Cible) {
+  if (!cible.version && !demanderDepot()) return;
+  cibleEnAttente = cible;
+  champCible.multiple = !cible.version;
+  fermer();
+  champCible.click();
+}
+
+export async function deposer(fichiers: File[], cible: Cible = {}) {
   if (depotEnCours) {
     alerte("Un envoi est déjà en cours : attendez la fin, puis redéposez le fichier.");
     return;
   }
-  if (!demanderDepot() || !etat.courant) return;
+  const remplacee = cible.version;
+  if (!etat.courant || (!remplacee && !demanderDepot())) return;
   const projet = etat.courant;
-  const ifc = fichiers.filter((f) => /\.ifc$/i.test(f.name));
+  // Nouvelle version : un seul fichier, qui remplace la maquette choisie.
+  const ifc = fichiers.filter((f) => /\.ifc$/i.test(f.name)).slice(0, remplacee ? 1 : undefined);
   if (ifc.length === 0) {
     alerte("Ce fichier n'est pas un IFC. Depuis Revit : Fichier → Exporter → IFC.");
     return;
   }
   const refus: string[] = [];
   const retenus: File[] = [];
-  const pris = new Set(etat.fichiers.map((f) => nomLocal(f.nom).toLowerCase()));
+  const pris = new Set(etat.fichiers.filter((f) => f.id !== remplacee?.id).map((f) => nomLocal(f.nom).toLowerCase()));
   for (const f of ifc) {
     const cle = nomLocal(f.name).toLowerCase();
-    const plafond = etat.admin ? OCTETS_MAX_ADMIN : OCTETS_MAX;
+    const plafond = etat.plafond;
     if (f.size > plafond) refus.push(`« ${f.name} » dépasse ${taille(plafond)} (${taille(f.size)})`);
     else if (f.size === 0) refus.push(`« ${f.name} » est vide`);
     else if (pris.has(cle)) refus.push(`« ${f.name} » existe déjà dans le projet`);
-    else if (etat.fichiers.length + retenus.length >= MAQUETTES_MAX)
+    else if (!remplacee && etat.fichiers.length + retenus.length >= MAQUETTES_MAX)
       refus.push(`« ${f.name} » : maximum de ${MAQUETTES_MAX} maquettes atteint`);
     else {
       pris.add(cle);
@@ -465,7 +521,9 @@ export async function deposer(fichiers: File[]) {
     return;
   }
   depotEnCours = true;
+  let versionAjoutee = false;
   try {
+    await terminerComparaison();
     // Une copie affichée mais non enregistrée porterait le même nom : on la retire d'abord.
     for (const f of retenus) if (affichees.has(nomLocal(f.name))) await retirer(nomLocal(f.name));
     // Conversion d'abord : on n'envoie dans le cloud que des fichiers lisibles.
@@ -506,11 +564,13 @@ export async function deposer(fichiers: File[]) {
             taille: f.size,
             chemin_frag: cheminFrag,
             taille_frag: frag.byteLength,
+            ...(remplacee ? { serie: remplacee.serie } : cible.dossier ? { dossier_id: cible.dossier } : {}),
           })
           .select("id")
           .single();
         erreur = ligne.error;
         if (!erreur && ligne.data) await noterVersion(local, ligne.data.id);
+        if (!erreur && remplacee) versionAjoutee = true;
       }
       if (erreur) await nuage.storage.from("maquettes").remove([chemin, cheminFrag]);
       if (erreur) {
@@ -523,10 +583,27 @@ export async function deposer(fichiers: File[]) {
     attente(null);
     depotEnCours = false;
   }
+  if (remplacee) {
+    const ancien = nomLocal(remplacee.nom);
+    if (versionAjoutee) {
+      // L'ancienne version quitte la vue (si son fichier portait un autre nom).
+      if (nomLocal(retenus[0].name) !== ancien && affichees.has(ancien)) await retirer(ancien);
+      for (const id of [...affichees.keys()]) if (id.startsWith(`${ancien} · v`)) await retirer(id);
+    } else if (!affichees.has(ancien)) {
+      // Échec : on remet la maquette en place.
+      await ouvrirProjet(projet);
+      if (refus.length > 0) alerte(`Version non enregistrée — ${refus.join(" · ")}`, 15000);
+      return;
+    }
+  }
   await chargerDetails();
   majBandeau();
   if (affichees.size === 0) await chargerExemple();
   if (refus.length > 0) alerte(`Non enregistré dans le projet — ${refus.join(" · ")}`, 15000);
+  else if (versionAjoutee && remplacee) {
+    const n = etat.versions.get(remplacee.serie)?.length ?? 2;
+    alerte(`Version ${n} de « ${nomLocal(retenus[0].name)} » enregistrée. La précédente reste dans « Projet », sous la maquette.`, 7000);
+  }
 }
 
 // --- Panneau « Projet » -----------------------------------------------------------
@@ -601,6 +678,10 @@ const vuePanneau = {
   filtre: "",
   /** Maquettes dont le détail est déplié. */
   details: new Set<string>(),
+  /** Dossiers repliés. */
+  dossiersFermes: new Set<string>(),
+  /** Saisie d'un nom de dossier en cours : nouveau (dans « parent ») ou renommage. */
+  saisieDossier: null as { parent: string | null; renomme?: string } | null,
 };
 const PREMIERES_LIGNES = 5;
 
@@ -619,6 +700,9 @@ const ICO = {
   coche: ico('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 13),
   loupe: ico('<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>', 13),
   telecharger: ico('<path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 19.5h14"/>', 13),
+  dossierPlus: ico('<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 9.7v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5Z"/><path d="M12 11.5v5M9.5 14h5"/>', 14),
+  crayon: ico('<path d="M4 20l4-1L19 8l-3-3L5 16z"/>', 13),
+  version: ico('<path d="M12 16V5"/><path d="m7.5 9.5 4.5-4.5 4.5 4.5"/><path d="M5 19.5h14"/>', 13),
 };
 const avecIcone = (classe: string, svg: string, texte?: string) => {
   const s = cree("span", classe);
@@ -688,7 +772,7 @@ function ouvrirPanneau(info = "", onglet?: Onglet) {
 
 function roleDansProjet(p: Projet) {
   if (p.proprietaire === etat.moi.id) return { texte: "Créateur", classe: "createur" };
-  if (etat.projets.some((x) => x.id === p.id)) return { texte: "Lecture seule", classe: "invite" };
+  if (etat.projets.some((x) => x.id === p.id)) return { texte: "Invité", classe: "invite" };
   return { texte: "Admin · lecture", classe: "admin" };
 }
 
@@ -863,21 +947,24 @@ async function telechargerIfc(f: Fichier) {
 }
 
 async function mettreALaCorbeille(f: Fichier) {
+  const versions = etat.versions.get(f.serie)?.length ?? 1;
   const oui = await confirmer(
     "Supprimer la maquette ?",
-    `« ${f.nom} » quittera le projet, pour vous et pour les personnes invitées. ` +
+    `« ${f.nom} »${versions > 1 ? ` et ses ${versions - 1} version(s) précédente(s)` : ""} quittera le projet, pour vous et pour les personnes invitées. ` +
       `Elle reste dans la corbeille pendant ${CORBEILLE_JOURS} jours : vous pourrez la restaurer d'ici là. ` +
       `Ensuite, elle sera effacée définitivement.`,
     "Mettre à la corbeille",
     true,
   );
   if (!oui) return redessiner();
-  const { error } = await nuage.from("maquettes").update({ supprime_le: new Date().toISOString() }).eq("id", f.id);
+  const { error } = await nuage.from("maquettes").update({ supprime_le: new Date().toISOString() }).eq("serie", f.serie);
   if (error) {
     alerte(messageErreur(error));
     return redessiner();
   }
-  if (affichees.has(nomLocal(f.nom))) await retirer(nomLocal(f.nom));
+  await terminerComparaison();
+  const local = nomLocal(f.nom);
+  for (const id of [...affichees.keys()]) if (id === local || id.startsWith(`${local} · v`)) await retirer(id);
   vuePanneau.details.delete(f.id);
   await chargerDetails();
   if (affichees.size === 0) await chargerExemple();
@@ -885,11 +972,128 @@ async function mettreALaCorbeille(f: Fichier) {
   ouvrirPanneau(`« ${f.nom} » est dans la corbeille (${CORBEILLE_JOURS} jours).`);
 }
 
+// --- Dossiers et versions ------------------------------------------------------------
+
+/** Prénom de la personne qui a déposé un fichier (« vous » pour soi). */
+function deposePar(f: Fichier) {
+  if (f.depose_par === etat.moi.id) return "vous";
+  const p = etat.personnes.find((x) => x.utilisateur_id === f.depose_par);
+  return p ? p.prenom || p.email.split("@")[0] : "une personne qui a quitté le projet";
+}
+
+const versionsDe = (f: Fichier) => (etat.versions.get(f.serie) ?? [f]).filter((v) => !v.supprime_le);
+const numeroDe = (f: Fichier) => Math.max(1, versionsDe(f).findIndex((v) => v.id === f.id) + 1);
+/** Nom, dans la vue, d'une ancienne version ouverte pour être consultée. */
+const idVersion = (f: Fichier) => `${nomLocal(f.nom)} · v${numeroDe(f)}`;
+const sousDossiers = (parent: string | null) => etat.dossiers.filter((d) => d.parent_id === parent);
+const dossierExiste = (id: string | null) => !!id && etat.dossiers.some((d) => d.id === id);
+
+async function enregistrerDossier(nom: string, saisie: { parent: string | null; renomme?: string }) {
+  const propre = nom.trim().slice(0, 60);
+  if (!propre || !etat.courant) return;
+  const { error } = saisie.renomme
+    ? await nuage.from("dossiers").update({ nom: propre }).eq("id", saisie.renomme)
+    : await nuage.from("dossiers").insert({
+        projet_id: etat.courant.id,
+        parent_id: saisie.parent,
+        nom: propre,
+        ordre: sousDossiers(saisie.parent).length,
+      });
+  if (error) alerte(messageErreur(error));
+  if (saisie.parent) vuePanneau.dossiersFermes.delete(saisie.parent);
+  await chargerDetails();
+}
+
+async function supprimerDossier(d: Dossier) {
+  const dedans = new Set([d.id, ...sousDossiers(d.id).map((x) => x.id)]);
+  const n = etat.fichiers.filter((f) => f.dossier_id && dedans.has(f.dossier_id)).length;
+  const oui = await confirmer(
+    "Supprimer le dossier ?",
+    `« ${d.nom} »${dedans.size > 1 ? ` et ses ${dedans.size - 1} sous-dossier(s)` : ""} sera supprimé. ` +
+      (n ? `Ses ${n} maquette(s) ne sont pas supprimées : elles passent dans « Non classées ».` : "Il ne contient aucune maquette."),
+    "Supprimer le dossier",
+    true,
+  );
+  if (oui) {
+    const { error } = await nuage.from("dossiers").delete().eq("id", d.id);
+    if (error) alerte(messageErreur(error));
+    await chargerDetails();
+  }
+  redessiner();
+}
+
+/** Affiche une ancienne version dans la vue (sans la garder sur l'appareil). */
+async function ouvrirVersion(f: Fichier): Promise<string | null> {
+  const id = idVersion(f);
+  if (affichees.has(id)) return id;
+  if (chargementOccupe()) {
+    alerte("Une maquette est en cours de chargement : attendez la fin.");
+    return null;
+  }
+  attente(`Ouverture de la version ${numeroDe(f)} de « ${nomLocal(f.nom)} »…`);
+  try {
+    if (f.chemin_frag) {
+      await ouvrirTemporaire(id, await (await telechargerFichier(f.chemin_frag)).arrayBuffer());
+    } else {
+      const brut = await telechargerFichier(f.chemin);
+      const ifc = f.chemin.endsWith(".gz") ? await decompresser(brut) : brut;
+      await ajouterIfc([new File([ifc], `${id}.ifc`)]);
+    }
+  } catch (e) {
+    console.error(e);
+    alerte("Cette version n'a pas pu être ouverte. Réessayez.");
+    return null;
+  } finally {
+    attente(null);
+  }
+  return affichees.has(id) ? id : null;
+}
+
+async function fermerVersion(f: Fichier, actuelle: Fichier) {
+  await terminerComparaison();
+  const id = idVersion(f);
+  if (affichees.has(id)) await retirer(id);
+  const courante = nomLocal(actuelle.nom);
+  if (affichees.has(courante)) await afficherMaquettes([courante], true);
+}
+
+async function consulterVersion(f: Fichier, actuelle: Fichier) {
+  await terminerComparaison();
+  fermer();
+  const id = await ouvrirVersion(f);
+  if (!id) return;
+  const courante = nomLocal(actuelle.nom);
+  if (affichees.has(courante)) await afficherMaquettes([courante], false);
+  alerte(
+    `Version ${numeroDe(f)} du ${jour(f.cree_le)} affichée à la place de l'actuelle. Pour revenir : Projet → la maquette → « Fermer cette version ».`,
+    9000,
+  );
+}
+
+async function comparerVersion(f: Fichier, actuelle: Fichier) {
+  const courante = nomLocal(actuelle.nom);
+  if (!affichees.has(courante)) return alerte("La version actuelle n'est pas chargée dans la vue.");
+  fermer();
+  const id = await ouvrirVersion(f);
+  if (!id) return;
+  attente("Comparaison des deux versions…");
+  try {
+    await comparer(id, courante, `« ${courante} » : v${numeroDe(f)} → v${numeroDe(actuelle)}`, async () => {
+      if (affichees.has(id)) await retirer(id);
+    });
+  } catch (e) {
+    console.error(e);
+    alerte("Comparaison impossible sur cette maquette.");
+    if (affichees.has(id)) await retirer(id);
+  } finally {
+    attente(null);
+  }
+}
+
 function ongletMaquettes(zone: HTMLElement, projet: Projet) {
   const n = etat.fichiers.length;
-  const peutDeposer = createur() && n < MAQUETTES_MAX;
+  const peutDeposer = n < MAQUETTES_MAX;
   const barre = cree("div", "pj-barre");
-  let liste: HTMLElement;
   if (n > PREMIERES_LIGNES) {
     const recherche = cree("label", "pj-recherche");
     recherche.innerHTML = ICO.loupe;
@@ -906,6 +1110,15 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
   } else {
     barre.append(cree("span", "pj-barre-texte", createur() ? "Maquettes IFC du projet" : "Maquettes partagées avec vous"));
   }
+  if (createur()) {
+    const dos = bouton("btn pj-deposer", "", () => {
+      vuePanneau.saisieDossier = { parent: null };
+      remplir();
+    }, "Créer un dossier principal (ex. « Maquettes EXE »)");
+    dos.innerHTML = ICO.dossierPlus;
+    dos.append(cree("span", "", "Dossier"));
+    barre.append(dos);
+  }
   if (peutDeposer) {
     const dep = bouton("btn principal pj-deposer", "", () => (fermer(), btnAjouter.click()), "Déposer une maquette IFC");
     dep.innerHTML = ICO.plus;
@@ -914,54 +1127,50 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
   }
   zone.append(barre);
 
-  if (n === 0) {
-    const vide = cree("div", "pj-vide");
-    vide.innerHTML = ico('<path d="M12 3 3.5 7.5 12 12l8.5-4.5L12 3Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/>', 26);
-    vide.append(
-      cree("strong", "", "Aucune maquette"),
-      cree("span", "", createur() ? `Déposez jusqu'à ${MAQUETTES_MAX} fichiers IFC.` : "Le créateur n'a encore rien déposé."),
-    );
-    zone.append(vide);
-  } else {
-    const chargees = etat.fichiers.map((f) => affichees.get(nomLocal(f.nom))).filter((m) => !!m);
-    const toutesVisibles = chargees.length > 0 && chargees.every((m) => m!.modele.object.visible);
-    const titre = bouton("pj-repli", "", () => {
-      vuePanneau.repliee = !vuePanneau.repliee;
-      redessiner();
-    }, vuePanneau.repliee ? "Déplier la liste" : "Replier la liste");
-    titre.setAttribute("aria-expanded", String(!vuePanneau.repliee));
-    titre.append(
-      avecIcone("pj-chevron" + (vuePanneau.repliee ? "" : " ouvert"), ICO.chevron),
-      cree("span", "", etat.admin ? pluriel(n, "maquette") : `${n}/${MAQUETTES_MAX} maquettes`),
-    );
-    const actions: HTMLElement[] = [];
-    if (chargees.length > 1 && !vuePanneau.repliee) {
-      actions.push(
-        bouton("lien", toutesVisibles ? "Tout masquer" : "Tout afficher", async () => {
-          await afficherMaquettes(chargees.map((m) => m!.id), !toutesVisibles);
-          redessiner();
-        }),
-      );
-    }
-    const { b, liste: l } = boite(titre, actions);
-    liste = l;
-    if (vuePanneau.repliee) b.classList.add("repliee");
-    zone.append(b);
-    remplir();
+  const arbre = cree("div", "pj-arbre");
+  zone.append(arbre);
+
+  /** Champ de saisie du nom d'un dossier (nouveau ou renommé). */
+  function champDossier(valeur: string) {
+    const saisie = vuePanneau.saisieDossier!;
+    const rang = cree("form", "pj-dossier-saisie");
+    const champ = cree("input");
+    champ.type = "text";
+    champ.maxLength = 60;
+    champ.value = valeur;
+    champ.placeholder = saisie.parent ? "Nom du sous-dossier (ex. Lot gros œuvre)" : "Nom du dossier (ex. Maquettes EXE)";
+    const fin = async (ok: boolean) => {
+      vuePanneau.saisieDossier = null;
+      if (ok && champ.value.trim() && champ.value.trim() !== valeur) await enregistrerDossier(champ.value, saisie);
+      remplir();
+    };
+    rang.addEventListener("submit", (e) => {
+      e.preventDefault();
+      void fin(true);
+    });
+    champ.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        void fin(false);
+      }
+    });
+    const ok = cree("button", "btn principal", "OK");
+    ok.type = "submit";
+    rang.append(champ, ok, bouton("btn", "Annuler", () => void fin(false)));
+    window.setTimeout(() => {
+      champ.focus();
+      champ.select();
+    }, 0);
+    return rang;
   }
 
-  function remplir() {
-    if (!liste) return;
-    liste.replaceChildren();
-    if (vuePanneau.repliee) return;
+  function lignesMaquettes(liste: Fichier[], cible: HTMLElement) {
     const filtre = sansAccents(vuePanneau.filtre.trim());
-    const trouves = filtre ? etat.fichiers.filter((f) => sansAccents(f.nom).includes(filtre)) : etat.fichiers;
-    const montres = filtre || vuePanneau.toutesMaquettes ? trouves : trouves.slice(0, PREMIERES_LIGNES);
-    for (const f of montres) liste.append(ligneMaquette(f, remplir));
-    if (filtre && !trouves.length) liste.append(cree("p", "pj-aucun", "Aucune maquette ne correspond."));
-    if (!filtre && trouves.length > PREMIERES_LIGNES) {
-      liste.append(
-        boutonToutVoir(trouves.length, vuePanneau.toutesMaquettes, () => {
+    const montres = filtre || vuePanneau.toutesMaquettes ? liste : liste.slice(0, PREMIERES_LIGNES);
+    for (const f of montres) cible.append(ligneMaquette(f, remplir));
+    if (!filtre && liste.length > PREMIERES_LIGNES) {
+      cible.append(
+        boutonToutVoir(liste.length, vuePanneau.toutesMaquettes, () => {
           vuePanneau.toutesMaquettes = !vuePanneau.toutesMaquettes;
           remplir();
         }),
@@ -969,7 +1178,115 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
     }
   }
 
+  /** Un dossier : en-tête (nom, nombre, actions), puis sous-dossiers et maquettes. */
+  function blocDossier(d: Dossier | null, titreLibre: string, maquettes: Fichier[], enfants: HTMLElement[], total: number) {
+    const cle = d?.id ?? "libre";
+    const filtre = !!vuePanneau.filtre.trim();
+    const ferme = !filtre && vuePanneau.dossiersFermes.has(cle);
+    const bloc = cree("div", "pj-dossier" + (d?.parent_id ? " sous" : "") + (d ? "" : " libre"));
+    const tete = cree("div", "pj-dossier-tete");
+    const repli = bouton("pj-repli", "", () => {
+      if (ferme) vuePanneau.dossiersFermes.delete(cle);
+      else vuePanneau.dossiersFermes.add(cle);
+      remplir();
+    }, ferme ? "Déplier" : "Replier");
+    repli.setAttribute("aria-expanded", String(!ferme));
+    repli.append(avecIcone("pj-chevron" + (ferme ? "" : " ouvert"), ICO.chevron));
+    if (d) repli.append(avecIcone("pj-dossier-ico", ICO.dossier));
+    repli.append(cree("span", "pj-dossier-nom", d?.nom ?? titreLibre), cree("small", "pj-dossier-nb", String(total)));
+    tete.append(repli);
+    const actions = cree("div", "pj-dossier-actions");
+    if (d && peutDeposer) {
+      const plus = bouton("pj-mini accent", "", () => choisirFichier({ dossier: d.id }), `Ajouter une maquette dans « ${d.nom} »`);
+      plus.innerHTML = ICO.plus;
+      plus.append(cree("span", "", "Maquette"));
+      actions.append(plus);
+    }
+    if (d && createur()) {
+      if (!d.parent_id) {
+        const sous = bouton("pj-mini", "", () => {
+          vuePanneau.dossiersFermes.delete(d.id);
+          vuePanneau.saisieDossier = { parent: d.id };
+          remplir();
+        }, "Ajouter un sous-dossier (un lot)");
+        sous.innerHTML = ICO.dossierPlus;
+        actions.append(sous);
+      }
+      const ren = bouton("pj-mini", "", () => {
+        vuePanneau.saisieDossier = { parent: d.parent_id, renomme: d.id };
+        remplir();
+      }, "Renommer le dossier");
+      ren.innerHTML = ICO.crayon;
+      const sup = bouton("pj-mini danger", "", () => void supprimerDossier(d), "Supprimer le dossier (les maquettes sont gardées)");
+      sup.innerHTML = ICO.corbeille;
+      actions.append(ren, sup);
+    }
+    tete.append(actions);
+    const saisie = vuePanneau.saisieDossier;
+    if (d && saisie?.renomme === d.id) bloc.append(champDossier(d.nom));
+    else bloc.append(tete);
+    if (!ferme) {
+      const corps = cree("div", "pj-dossier-corps");
+      if (d && saisie && !saisie.renomme && saisie.parent === d.id) corps.append(champDossier(""));
+      corps.append(...enfants);
+      lignesMaquettes(maquettes, corps);
+      if (!corps.childElementCount) {
+        corps.append(cree("p", "pj-aucun", filtre ? "Aucune maquette ne correspond." : d ? "Dossier vide." : "Aucune maquette."));
+      }
+      bloc.append(corps);
+    }
+    return bloc;
+  }
+
+  function remplir() {
+    arbre.replaceChildren();
+    const filtre = sansAccents(vuePanneau.filtre.trim());
+    const garde = (f: Fichier) => !filtre || sansAccents(f.nom).includes(filtre);
+    const dans = (id: string | null) => etat.fichiers.filter((f) => (dossierExiste(f.dossier_id) ? f.dossier_id : null) === id && garde(f));
+    const saisie = vuePanneau.saisieDossier;
+    if (saisie && !saisie.renomme && saisie.parent === null) arbre.append(champDossier(""));
+    if (n === 0 && etat.dossiers.length === 0) {
+      if (saisie) return;
+      const vide = cree("div", "pj-vide");
+      vide.innerHTML = ico('<path d="M12 3 3.5 7.5 12 12l8.5-4.5L12 3Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/>', 26);
+      vide.append(cree("strong", "", "Aucune maquette"), cree("span", "", `Déposez jusqu'à ${MAQUETTES_MAX} fichiers IFC.`));
+      arbre.append(vide);
+      return;
+    }
+    for (const racine of sousDossiers(null)) {
+      const blocs: HTMLElement[] = [];
+      let total = 0;
+      for (const lot of sousDossiers(racine.id)) {
+        const m = dans(lot.id);
+        total += m.length;
+        if (filtre && !m.length) continue;
+        blocs.push(blocDossier(lot, "", m, [], m.length));
+      }
+      const directes = dans(racine.id);
+      total += directes.length;
+      if (filtre && !total) continue;
+      arbre.append(blocDossier(racine, "", directes, blocs, total));
+    }
+    const libres = dans(null);
+    if (libres.length || !etat.dossiers.length) {
+      const titre = etat.dossiers.length ? "Non classées" : n > 1 ? "Maquettes" : "Maquette";
+      arbre.append(blocDossier(null, titre, libres, [], libres.length));
+    }
+    if (filtre && !arbre.childElementCount) arbre.append(cree("p", "pj-aucun", "Aucune maquette ne correspond."));
+  }
+  remplir();
+
   const pied = cree("div", "pj-pied");
+  const chargees = etat.fichiers.map((f) => affichees.get(nomLocal(f.nom))).filter((m) => !!m);
+  if (chargees.length > 1) {
+    const toutesVisibles = chargees.every((m) => m!.modele.object.visible);
+    pied.append(
+      bouton("lien", toutesVisibles ? "Tout masquer" : "Tout afficher", async () => {
+        await afficherMaquettes(chargees.map((m) => m!.id), !toutesVisibles);
+        redessiner();
+      }),
+    );
+  }
   if (!exempleAffiche()) {
     pied.append(bouton("lien", "Voir la maquette d'essai", () => (fermer(), void chargerExemple())));
   } else if (n > 0) {
@@ -981,20 +1298,28 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
 function ligneMaquette(f: Fichier, remplir: () => void) {
   const m = affichees.get(nomLocal(f.nom));
   const ouverte = vuePanneau.details.has(f.id);
+  const versions = versionsDe(f);
   const rang = cree("div", "pj-ligne pj-maq" + (ouverte ? " ouverte" : ""));
   const tete = cree("div", "pj-ligne-tete");
   const deplier = bouton("pj-deplier", "", () => {
     if (ouverte) vuePanneau.details.delete(f.id);
     else vuePanneau.details.add(f.id);
     remplir();
-  }, ouverte ? "Replier" : "Détails et actions");
+  }, ouverte ? "Replier" : "Versions, détails et actions");
   deplier.setAttribute("aria-expanded", String(ouverte));
   const pastille = cree("span", "pj-pastille");
   pastille.style.background = m?.hex ?? detecterLot(f.nom).hex;
   const texte = cree("span", "pj-ligne-texte");
-  texte.append(cree("span", "pj-ligne-nom", nomLocal(f.nom)), cree("small", "", `${taille(f.taille)} · ${dateCourte(f.cree_le)}`));
+  texte.append(
+    cree("span", "pj-ligne-nom", nomLocal(f.nom)),
+    cree("small", "", `v${versions.length} · ${taille(f.taille)} · ${dateCourte(f.cree_le)} · par ${deposePar(f)}`),
+  );
   deplier.append(avecIcone("pj-chevron" + (ouverte ? " ouvert" : ""), ICO.chevron), pastille, texte);
   tete.append(deplier);
+  const nouvelle = bouton("pj-mini accent", "", () => choisirFichier({ version: f }), "Déposer une nouvelle version : elle remplace celle-ci, qui reste consultable");
+  nouvelle.innerHTML = ICO.version;
+  nouvelle.append(cree("span", "", "Version"));
+  tete.append(nouvelle);
   if (m) {
     const visible = m.modele.object.visible;
     const oeil = bouton("pj-oeil" + (visible ? " actif" : ""), "", async () => {
@@ -1007,21 +1332,94 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
   rang.append(tete);
   if (ouverte) {
     const det = cree("div", "pj-details");
+
+    // Versions, de la plus récente à la plus ancienne : date, auteur, actions.
+    const liste = cree("div", "pj-versions");
+    liste.append(cree("div", "pj-versions-titre", versions.length > 1 ? `${versions.length} versions` : "1 version"));
+    for (const v of [...versions].reverse()) {
+      const actuelle = v.id === f.id;
+      const ligne = cree("div", "pj-version" + (actuelle ? " actuelle" : ""));
+      const quoi = cree("span", "pj-version-texte");
+      quoi.append(
+        cree("strong", "", `v${numeroDe(v)}${actuelle ? " · actuelle" : ""}`),
+        cree("small", "", `${jour(v.cree_le)} · par ${deposePar(v)} · ${taille(v.taille)}`),
+      );
+      const actions = cree("span", "pj-version-actions");
+      if (!actuelle) {
+        if (affichees.has(idVersion(v))) {
+          actions.append(bouton("lien", "Fermer cette version", async () => {
+            await fermerVersion(v, f);
+            remplir();
+          }, "Retirer cette ancienne version de la vue et réafficher l'actuelle"));
+        } else {
+          actions.append(
+            bouton("lien", "Ouvrir", () => void consulterVersion(v, f), "Afficher cette version en 3D à la place de l'actuelle"),
+            bouton("lien", "Comparer", () => void comparerVersion(v, f), "Voir ce qui a été ajouté, supprimé ou modifié depuis cette version"),
+          );
+        }
+        if (createur()) {
+          actions.append(bouton("lien", "Restaurer", async () => {
+            const oui = await confirmer(
+              "Remettre cette version en version actuelle ?",
+              `La version ${numeroDe(v)} du ${jour(v.cree_le)} redeviendra celle que tout le monde voit. Les autres versions restent dans la liste.`,
+              "Restaurer",
+            );
+            if (!oui) return redessiner();
+            const { error } = await nuage.rpc("restaurer_version", { m: v.id });
+            if (error) return alerte(messageErreur(error));
+            await terminerComparaison();
+            vuePanneau.details.delete(f.id);
+            vuePanneau.details.add(v.id);
+            if (etat.courant) await ouvrirProjet(etat.courant);
+            ouvrirPanneau(`Version ${numeroDe(v)} restaurée.`);
+          }, "Créateur du projet : remettre cette version en version actuelle"));
+        }
+      }
+      const tel = bouton("pj-mini", "", () => void telechargerIfc(v), "Télécharger le fichier IFC de cette version");
+      tel.innerHTML = ICO.telecharger;
+      actions.append(tel);
+      ligne.append(quoi, actions);
+      liste.append(ligne);
+    }
+    det.append(liste);
+
     const infos = cree("dl", "pj-infos");
     const info = (k: string, v: string) => infos.append(cree("dt", "", k), cree("dd", "", v));
-    info("Nom", f.nom);
-    info("Déposée le", jour(f.cree_le));
-    info("Fichier IFC", taille(f.taille));
+    info("Fichier", f.nom);
     info("Version rapide", f.taille_frag ? taille(f.taille_frag) : "créée à la prochaine ouverture");
     info("Lot", m?.lot ?? detecterLot(f.nom).lot);
     info("Dans la vue", m ? (m.modele.object.visible ? "affichée" : "masquée") : "non chargée");
-    const actions = cree("div", "pj-details-actions");
-    const tel = bouton("lien", "", () => void telechargerIfc(f), "Télécharger le fichier IFC");
-    tel.innerHTML = ICO.telecharger;
-    tel.append(cree("span", "", "Télécharger l'IFC"));
-    actions.append(tel);
-    if (createur()) actions.append(bouton("lien danger", "Supprimer", () => void mettreALaCorbeille(f)));
-    det.append(infos, actions);
+    det.append(infos);
+
+    if (createur()) {
+      const actions = cree("div", "pj-details-actions");
+      if (etat.dossiers.length) {
+        const ranger = cree("select", "pj-ranger");
+        ranger.title = "Ranger la maquette dans un dossier";
+        const option = (valeur: string, libelle: string) => {
+          const o = cree("option", "", libelle);
+          o.value = valeur;
+          o.selected = (dossierExiste(f.dossier_id) ? f.dossier_id : "") === valeur;
+          ranger.append(o);
+        };
+        option("", "Non classée");
+        for (const racine of sousDossiers(null)) {
+          option(racine.id, racine.nom);
+          for (const lot of sousDossiers(racine.id)) option(lot.id, `   ${racine.nom} › ${lot.nom}`);
+        }
+        ranger.addEventListener("change", async () => {
+          const { error } = await nuage.from("maquettes").update({ dossier_id: ranger.value || null }).eq("serie", f.serie);
+          if (error) alerte(messageErreur(error));
+          await chargerDetails();
+          redessiner();
+        });
+        const etiquette = cree("label", "pj-ranger-etiquette", "Dossier ");
+        etiquette.append(ranger);
+        actions.append(etiquette);
+      }
+      actions.append(bouton("lien danger", "Supprimer", () => void mettreALaCorbeille(f)));
+      det.append(actions);
+    }
     rang.append(det);
   }
   return rang;
@@ -1047,7 +1445,7 @@ function ongletPersonnes(zone: HTMLElement, projet: Projet) {
     f.classList.add("pj-inviter");
     zone.append(
       f,
-      cree("p", "pj-aide", "Elle reçoit un e-mail et entre dans le projet en lecture seule, même sans compte (elle le crée depuis le lien)."),
+      cree("p", "pj-aide", "Elle reçoit un e-mail et entre dans le projet, même sans compte (elle le crée depuis le lien). Elle consulte les maquettes et peut déposer une maquette ou une nouvelle version ; vous seul gérez les dossiers et les suppressions."),
     );
   }
   const titre = cree("span", "pj-boite-titre", pluriel(etat.personnes.length, "personne"));
@@ -1073,7 +1471,7 @@ function lignePersonne(p: Personne, projet: Projet) {
     p.role === "createur"
       ? { t: "Créateur", c: "createur" }
       : p.role === "invite"
-        ? { t: "Lecture seule", c: "invite" }
+        ? { t: "Invité", c: "invite" }
         : { t: "En attente", c: "attente" };
   const texte = cree("span", "pj-ligne-texte");
   texte.append(cree("span", "pj-ligne-nom", p.prenom || p.email));
@@ -1135,7 +1533,7 @@ function ongletCorbeille(zone: HTMLElement, projet: Projet) {
     const actions = cree("div", "pj-ligne-actions");
     actions.append(
       bouton("lien", "Restaurer", async () => {
-        const { error } = await nuage.from("maquettes").update({ supprime_le: null }).eq("id", f.id);
+        const { error } = await nuage.from("maquettes").update({ supprime_le: null }).eq("serie", f.serie);
         if (error) {
           alerte(error.code === "23505" ? "Une maquette du projet porte déjà ce nom : supprimez-la d'abord." : messageErreur(error));
           return;
@@ -1153,8 +1551,10 @@ function ongletCorbeille(zone: HTMLElement, projet: Projet) {
           true,
         );
         if (oui) {
-          await nuage.storage.from("maquettes").remove(cheminsDe(f));
-          const { error } = await nuage.from("maquettes").delete().eq("id", f.id);
+          // La maquette et toutes ses versions.
+          const toutes = etat.versions.get(f.serie) ?? [f];
+          await nuage.storage.from("maquettes").remove(toutes.flatMap(cheminsDe));
+          const { error } = await nuage.from("maquettes").delete().eq("serie", f.serie);
           if (error) alerte(messageErreur(error));
           await chargerDetails();
         }
@@ -1210,7 +1610,7 @@ function ongletReglages(zone: HTMLElement, projet: Projet) {
     cree("dt", "", "Maquettes"),
     cree("dd", "", etat.admin ? String(etat.fichiers.length) : `${etat.fichiers.length} sur ${MAQUETTES_MAX}`),
     cree("dt", "", "Invités"),
-    cree("dd", "", createur() ? "lecture seule, 20 au maximum" : "lecture seule"),
+    cree("dd", "", createur() ? "consultation, dépôt de maquettes et de versions · 20 au maximum" : "consultation, dépôt de maquettes et de versions"),
   );
   zone.append(acces);
 

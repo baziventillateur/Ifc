@@ -47,6 +47,10 @@ export const STYLES = {
   remarque: style("#facc15"),
   /** Avancement : élément réalisé (vert doux). */
   realise: style("#6fdc8c"),
+  /** Comparaison de versions : ajouté, supprimé, modifié. */
+  ajoute: style("#22c55e"),
+  supprime: style("#ef4444"),
+  modifie: style("#3b82f6"),
 };
 
 type Couche = { nom: string; style: MaterialDefinition; ids: Ids; focus: boolean };
@@ -356,7 +360,7 @@ export function appliquerApparence(ids?: string[]) {
 // --- Éléments déplacés : ils suivent l'apparence et la visibilité des autres -----------
 
 function estAffiche(m: Maquette, id: number) {
-  if (masquesFiltre.get(m.id)?.has(id) || masquesManuels.get(m.id)?.has(id)) return false;
+  if (masquesFiltre.get(m.id)?.has(id) || masquesManuels.get(m.id)?.has(id) || masquesCompares.get(m.id)?.has(id)) return false;
   return !isolement || !!isolement.get(m.id)?.has(id);
 }
 
@@ -472,6 +476,7 @@ export function basculerSelection(modele: string, id: number) {
 export function oublierMaquette(id: string) {
   for (const c of couches) c.ids.delete(id);
   masquesFiltre.delete(id);
+  masquesCompares.delete(id);
   isolement?.delete(id);
   if (selection.delete(id)) selectionModifiee.emit();
   if (masquesManuels.delete(id)) masquesModifies.emit();
@@ -609,6 +614,14 @@ export function restaurerAffichage(e: Instantane) {
   return avecHistorique("vue enregistrée", () => restaurer(complet), undefined);
 }
 
+/** Éléments cachés par la comparaison de versions (ce qui n'a pas changé dans l'ancienne). */
+const masquesCompares: Ids = new Map();
+export function definirMasquesCompares(masques: Ids | null) {
+  masquesCompares.clear();
+  if (masques) for (const [k, v] of masques) masquesCompares.set(k, v);
+  return appliquerVisibilite();
+}
+
 export function definirFiltre(masques: Ids) {
   masquesFiltre.clear();
   for (const [k, v] of masques) masquesFiltre.set(k, v);
@@ -652,9 +665,10 @@ export const nombreMasques = () => [...masquesManuels.values()].reduce((n, s) =>
 export async function affichesDe(m: Maquette) {
   const filtre = masquesFiltre.get(m.id);
   const manuel = masquesManuels.get(m.id);
+  const compare = masquesCompares.get(m.id);
   const garder = isolement ? (isolement.get(m.id) ?? new Set<number>()) : null;
   return (await idsAvecGeometrie(m)).filter(
-    (id) => !filtre?.has(id) && !manuel?.has(id) && (!garder || garder.has(id)),
+    (id) => !filtre?.has(id) && !manuel?.has(id) && !compare?.has(id) && (!garder || garder.has(id)),
   );
 }
 
@@ -666,6 +680,7 @@ export function appliquerVisibilite() {
       const filtre = new Set([
         ...(masquesFiltre.get(m.id) ?? []),
         ...(masquesManuels.get(m.id) ?? []),
+        ...(masquesCompares.get(m.id) ?? []),
         ...deplacesDe(m.id),
       ]);
       const garder = isolement ? (isolement.get(m.id) ?? new Set<number>()) : null;

@@ -90,7 +90,7 @@ function pages(): Page[] {
         illu: SVG_BATIMENT,
         titre: `${invitation.invitePar || "On"} vous invite sur « ${invitation.projet} »`,
         texte:
-          "Bienvenue sur NexBim : les maquettes BIM (IFC) du projet en 3D, directement dans le navigateur, sur ordinateur comme sur téléphone. Vous les consultez en lecture seule.",
+          "Bienvenue sur NexBim : les maquettes BIM (IFC) du projet en 3D, directement dans le navigateur, sur ordinateur comme sur téléphone. Vous les consultez et pouvez déposer vos maquettes et leurs mises à jour.",
       }
     : {
         illu: SVG_BATIMENT,
@@ -126,7 +126,7 @@ function pages(): Page[] {
       texte: "Prenez une capture, entourez le problème, écrivez ce qu'il faut faire.",
       points: [
         "Captures et remarques « À traiter », à jour pour toute l'équipe",
-        "Invitez par simple e-mail, en lecture seule",
+        "Invitez par simple e-mail : chacun dépose ses mises à jour",
         "Exportez vos captures vers PaceApp",
       ],
     },

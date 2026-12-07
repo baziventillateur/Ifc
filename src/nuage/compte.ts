@@ -95,7 +95,7 @@ function accueil() {
     cree(
       "p",
       "accueil-sous",
-      "Consultez vos fichiers IFC dans le navigateur, sans logiciel à installer. Mesurez, coupez, comptez les quantités et invitez vos équipes en lecture seule.",
+      "Consultez vos fichiers IFC dans le navigateur, sans logiciel à installer. Mesurez, coupez, comptez les quantités et invitez vos équipes.",
     ),
     demarrer,
   );
@@ -107,7 +107,7 @@ function accueil() {
   const items: [string, string][] = [
     ["Ouvrir", "Déposez plusieurs maquettes et affichez-les superposées, jusqu'à 50 Mo chacune."],
     ["Analyser", "Mesures, coupes, quantités, détection des clashs et arêtes colorées pour lire les volumes."],
-    ["Partager", "Invitez vos équipes par e-mail, en lecture seule, sur un projet commun."],
+    ["Partager", "Invitez vos équipes par e-mail sur un projet commun : chacun dépose ses maquettes et ses mises à jour."],
   ];
   for (const [titre, description] of items) {
     const li = cree("li", "accueil-atout");
@@ -282,7 +282,7 @@ function ecranInvitation(infos: InfosInvitation, jeton: string, autreSession: bo
   const intro = cree("p", "porte-intro");
   if (infos.invite_par) intro.append(cree("strong", "", infos.invite_par), " vous invite sur le projet ");
   else intro.append("Vous êtes invité sur le projet ");
-  intro.append(cree("strong", "", `« ${infos.projet} »`), ", en lecture seule.");
+  intro.append(cree("strong", "", `« ${infos.projet} »`), ".");
   boite.append(intro);
 
   const adresse = cree("p", "porte-adresse");

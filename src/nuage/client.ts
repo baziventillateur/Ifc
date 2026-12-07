@@ -53,7 +53,7 @@ export async function appeler<T>(nom: string, corps: Record<string, unknown>): P
   }
 }
 
-export const MAQUETTES_MAX = 10;
+export const MAQUETTES_MAX = 30;
 /** Projets par compte (l'admin n'est pas limité). */
 export const PROJETS_MAX = 2;
 export const OCTETS_MAX = 50 * 1024 * 1024;

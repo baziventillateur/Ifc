@@ -96,6 +96,9 @@ canvas.addEventListener("pointerup", (e) => {
     void modeClic(e);
     return;
   }
+  // Bruitage dès le toucher, sans attendre la recherche de l'élément visé (qui peut prendre
+  // un instant sur une grosse maquette) : le son colle au clic.
+  jouerBruitage("selection");
   void toucher(e);
 });
 
@@ -119,7 +122,7 @@ async function toucher(e: PointerEvent) {
     await fermerFiche();
     return;
   }
-  await montrerElement(v.modele, v.id, false);
+  await montrerElement(v.modele, v.id, false, false);
 }
 
 // --- Fiche ---------------------------------------------------------------------------
@@ -200,11 +203,11 @@ function groupe(titre: string, lignes: HTMLElement[]) {
 }
 
 /** Sélectionne un élément, ouvre sa fiche et, si demandé, cadre la vue dessus. */
-export async function montrerElement(idModele: string, idLocal: number, centrer = true) {
+export async function montrerElement(idModele: string, idLocal: number, centrer = true, son = true) {
   const m = maquettes.get(idModele);
   if (!m) return;
   courant = { modele: idModele, id: idLocal };
-  jouerBruitage("selection");
+  if (son) jouerBruitage("selection");
   await selectionner(courant);
   selectionChangee.emit(courant);
 
@@ -226,7 +229,7 @@ export async function montrerElement(idModele: string, idLocal: number, centrer 
     bouton("puce", "Centrer", async () => cadrer(await boiteFusion(m, [idLocal]), 2.2)),
     bouton("puce", isolementActif() ? "Tout réafficher" : "Isoler", async () => {
       await definirIsolement(isolementActif() ? null : idsDe(idModele, idLocal));
-      if (courant) await montrerElement(courant.modele, courant.id, false);
+      if (courant) await montrerElement(courant.modele, courant.id, false, false);
     }),
     bouton("puce", "Masquer", async () => {
       await fermerFiche();

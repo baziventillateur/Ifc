@@ -146,6 +146,9 @@ export function marquerExemple(actif: boolean) {
 
 fragments.list.onItemSet.add(({ key, value: modele }) => {
   modele.useCamera(monde.camera.three);
+  // Les coupes comptent aussi pour les touchers : sans cela, un clic « traverse » la coupe et
+  // sélectionne un élément coupé, donc invisible (rien ne semble sélectionné).
+  modele.useClippingPlanes(monde.renderer!.clippingPlanes);
   monde.scene.three.add(modele.object);
   const { lot, hex: hexLot, origine } = detecterLot(key);
   const hex = lisCouleursMaquettes()[key] ?? hexLot;

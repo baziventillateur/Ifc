@@ -5,7 +5,11 @@
 
 type Segment = keyof typeof SEGMENTS;
 /** Une couche de son : extrait (au hasard si plusieurs), décalage, gain, vitesse de lecture. */
-type Couche = { s: Segment | Segment[]; t?: number; g?: number; r?: number; arrivee?: boolean };
+type Couche =
+  | { s: Segment | Segment[]; t?: number; g?: number; r?: number; arrivee?: boolean }
+  /** Son de synthèse (fabriqué à la volée, sans fichier) : grave et doux, sans délai. */
+  | { synth: Synthe; t?: number; g?: number; r?: number; arrivee?: boolean };
+type Synthe = "bois" | "feutre" | "bulle";
 export type Evenement =
   | "saut"
   | "chute"
@@ -319,6 +323,9 @@ export const BRUITAGES: Record<Evenement, { groupe: string; titre: string; choix
     groupe: "Actions",
     titre: "Sélection d'un élément",
     choix: [
+      { cle: "bois", nom: "Bois (grave)", couches: [{ synth: "bois", g: 0.9 }] },
+      { cle: "feutre", nom: "Feutré", couches: [{ synth: "feutre", g: 0.9 }] },
+      { cle: "bulle", nom: "Bulle", couches: [{ synth: "bulle", g: 0.75 }] },
       { cle: "tic", nom: "Tic", couches: [{ s: "ui_tic", g: 0.45 }] },
       { cle: "clic", nom: "Clic", couches: [{ s: "ui_clic", g: 0.45 }] },
       {
@@ -337,6 +344,7 @@ export const BRUITAGES: Record<Evenement, { groupe: string; titre: string; choix
     groupe: "Actions",
     titre: "Point de cotation",
     choix: [
+      { cle: "bois", nom: "Bois (grave)", couches: [{ synth: "bois", g: 0.7, r: 1.15 }] },
       { cle: "marqueur", nom: "Marqueur", couches: [{ s: "ui_pluck_1", g: 0.45 }] },
       { cle: "tic", nom: "Tic", couches: [{ s: "ui_tick_2", g: 0.5 }] },
       { cle: "metal", nom: "Clic métal", couches: [{ s: "clic_metal", g: 0.3, r: 1.5 }] },
@@ -497,14 +505,78 @@ for (const type of ["pointerdown", "keydown"] as const) {
 /** Prépare le son à l'avance (panneau admin) pour une écoute immédiate. */
 export const prechargerBruitages = () => preparer();
 
+// --- Sons de synthèse : graves et doux, prêts sans fichier à charger -------------------------
+
+let bruit: AudioBuffer | null = null;
+function bruitBlanc(a: AudioContext) {
+  if (bruit) return bruit;
+  bruit = a.createBuffer(1, Math.round(a.sampleRate * 0.05), a.sampleRate);
+  const d = bruit.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return bruit;
+}
+
+/**
+ * Un « toc » : note grave qui descend vite (corps du son), filtrée pour rester douce, et un
+ * souffle très court à l'attaque (le contact). Rien d'aigu ni de métallique.
+ */
+function synthetiser(a: AudioContext, nom: Synthe, quand: number, sortie: AudioNode, gain: number, vitesse: number) {
+  const reglage = {
+    bois: { type: "sine", de: 230, a: 115, chute: 0.07, duree: 0.14, coupure: 1300, souffle: 0.18, bande: 1500 },
+    feutre: { type: "triangle", de: 170, a: 92, chute: 0.09, duree: 0.17, coupure: 650, souffle: 0.08, bande: 900 },
+    bulle: { type: "sine", de: 300, a: 520, chute: 0.06, duree: 0.11, coupure: 1600, souffle: 0, bande: 1200 },
+  }[nom];
+  const v = vitesse;
+  const filtre = a.createBiquadFilter();
+  filtre.type = "lowpass";
+  filtre.frequency.value = reglage.coupure;
+  filtre.Q.value = 0.6;
+  filtre.connect(sortie);
+
+  const o = a.createOscillator();
+  o.type = reglage.type as OscillatorType;
+  o.frequency.setValueAtTime(reglage.de * v, quand);
+  o.frequency.exponentialRampToValueAtTime(reglage.a * v, quand + reglage.chute);
+  const env = a.createGain();
+  env.gain.setValueAtTime(0.0001, quand);
+  env.gain.exponentialRampToValueAtTime(gain, quand + 0.004);
+  env.gain.exponentialRampToValueAtTime(0.0001, quand + reglage.duree);
+  o.connect(env).connect(filtre);
+  o.start(quand);
+  o.stop(quand + reglage.duree + 0.02);
+
+  if (reglage.souffle > 0) {
+    const n = a.createBufferSource();
+    n.buffer = bruitBlanc(a);
+    const bande = a.createBiquadFilter();
+    bande.type = "bandpass";
+    bande.frequency.value = reglage.bande;
+    bande.Q.value = 1.1;
+    const g = a.createGain();
+    g.gain.setValueAtTime(gain * reglage.souffle, quand);
+    g.gain.exponentialRampToValueAtTime(0.0001, quand + 0.018);
+    n.connect(bande).connect(g).connect(filtre);
+    n.start(quand);
+    n.stop(quand + 0.03);
+  }
+}
+
 function jouerCouches(couches: Couche[], arrivee: number) {
   const a = son;
-  if (!a || !tampon || !couches.length) return;
+  if (!a || !couches.length) return;
+  const synthSeul = couches.every((c) => "synth" in c);
+  if (!tampon && !synthSeul) return;
   const sortie = a.createGain();
   sortie.gain.value = volume;
   sortie.connect(a.destination);
-  const t0 = a.currentTime + 0.01;
+  // Départ au plus tôt : le son doit coller au toucher.
+  const t0 = a.currentTime + 0.002;
   for (const c of couches) {
+    if ("synth" in c) {
+      synthetiser(a, c.synth, t0 + (c.arrivee ? arrivee : 0) + (c.t ?? 0), sortie, c.g ?? 1, (c.r ?? 1) * (0.97 + Math.random() * 0.06));
+      continue;
+    }
+    if (!tampon) continue;
     const liste = Array.isArray(c.s) ? c.s : [c.s];
     const [debut, duree] = SEGMENTS[liste[Math.floor(Math.random() * liste.length)]];
     const src = a.createBufferSource();
@@ -575,7 +647,8 @@ export function jouerBruitage(e: Evenement, o: { arrivee?: number; choix?: strin
   derniers.set(e, maintenant);
   preparer();
   const arrivee = o.arrivee ?? 0;
-  if (tampon && son?.state === "running") return jouerCouches(choix.couches, arrivee);
+  const synthSeul = choix.couches.every((c) => "synth" in c);
+  if ((tampon || synthSeul) && son?.state === "running") return jouerCouches(choix.couches, arrivee);
   // Premier son de la session : on attend le fichier, mais un bruitage trop tardif est abandonné.
   const demande = performance.now();
   void Promise.all([chargement, son?.resume()]).then(() => {

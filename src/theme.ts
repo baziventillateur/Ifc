@@ -37,8 +37,9 @@ function appliquer() {
   else delete document.documentElement.dataset.theme;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "clair" ? "#ffffff" : "#0f1318");
   monde.scene.three.background = theme === "clair" ? degradeClair() : FOND_SOMBRE;
-  // Jaune néon sur fond sombre ; orange vif sur fond clair, où le jaune ne se verrait pas.
-  couleurSelection(theme === "clair" ? 0xff5a00 : 0xe8ff1a);
+  // Arêtes de la sélection (teintée en orange) : jaune néon sur fond sombre, brun-orange
+  // foncé sur fond clair, où le jaune ne se verrait pas.
+  couleurSelection(theme === "clair" ? 0x9a3412 : 0xe8ff1a);
   void rafraichir();
 }
 

@@ -485,7 +485,7 @@ enregistrerOutil("remarques", "Remarques", "Remarques (BCF)", (section) => {
                     let res: Awaited<ReturnType<typeof import("../annoter").annoterImage>>;
                     try {
                       const { annoterImage } = await import("../annoter");
-                      res = await annoterImage(source, r.annotations);
+                      res = await annoterImage(source, r.annotations, `remarque:${r.guid}`);
                     } catch (e) {
                       console.error("Annotation", e);
                       return alerte("L'éditeur d'annotation n'a pas pu s'ouvrir. Vérifiez la connexion et réessayez.");

@@ -31,6 +31,7 @@ import {
   telecharger,
 } from "./noyau";
 import { modeClicActif, viser } from "./fiche";
+import { brouillonExiste } from "./brouillons";
 import { suspendreEffets } from "./effets";
 import { definirPhotosDuPlan } from "./plan";
 import { nuage } from "./nuage/client";
@@ -1060,7 +1061,7 @@ function dessinerDetail(c: Capture, focus?: "message") {
 
   const actions = cree("div", "capture-actions");
   actions.append(
-    bouton("visite-puce", "✏️ Annoter", () => void annoter(c), "Flèches, texte, cadres, traits… (modifiables ensuite)"),
+    bouton("visite-puce", brouillonExiste(`capture:${c.id}`) ? "✏️ Reprendre le brouillon" : "✏️ Annoter", () => void annoter(c), "Crayon, flèches, bulles, texte, cadres… (modifiables ensuite)"),
     bouton(
       "visite-puce",
       c.genre === "photo" ? "Voir au point de vue" : "Voir dans la maquette",
@@ -1147,7 +1148,7 @@ async function annoter(c: Capture) {
   let r: Awaited<ReturnType<typeof import("./annoter").annoterImage>>;
   try {
     const { annoterImage } = await import("./annoter");
-    r = await annoterImage(source, c.annotations);
+    r = await annoterImage(source, c.annotations, `capture:${c.id}`);
   } catch (e) {
     console.error("Annotation", e);
     return alerte("L'éditeur d'annotation n'a pas pu s'ouvrir. Vérifiez la connexion et réessayez.", 4500);

@@ -798,7 +798,21 @@ canvas.addEventListener("pointerleave", () => {
 
 // --- Validation des clics --------------------------------------------------------------
 
+/** Le toucher ferme-t-il la chaîne ou la surface en cours (près de son premier point) ? */
+function fermeture(e: PointerEvent, points: Point[]) {
+  const debut = points.length >= 3 ? ecran(points[0].point) : null;
+  return !!debut && Math.hypot(debut.x - e.clientX, debut.y - e.clientY) < 14;
+}
+
 async function toucher(e: PointerEvent) {
+  // Le bruitage part tout de suite, avant la recherche du point (qui peut prendre un instant
+  // sur une grosse maquette) : il doit coller au toucher.
+  const pose =
+    reglages.mode === "contour" ||
+    (reglages.mode === "distance" && !!premier) ||
+    (reglages.mode === "chaine" && fermeture(e, chaine)) ||
+    (reglages.mode === "surface" && fermeture(e, polygone));
+  jouerBruitage(pose ? "cote" : "cote_point");
   if (reglages.mode === "contour") {
     const boucle = await viserFace(e);
     oublierContour();
@@ -806,7 +820,7 @@ async function toucher(e: PointerEvent) {
       alerte("Touchez une face plane : dessus de dalle, voile, plancher…", 3000);
       return;
     }
-    ajouterChaine(boucle, true, true);
+    ajouterChaine(boucle, true, true, false);
     return;
   }
   const v = await viserMesure(e);
@@ -818,7 +832,6 @@ async function toucher(e: PointerEvent) {
   if (reglages.mode === "distance") {
     if (!premier) {
       premier = v;
-      jouerBruitage("cote_point");
       majApercus();
       retracer();
       majActions();
@@ -831,63 +844,58 @@ async function toucher(e: PointerEvent) {
     calque.append(etiquette);
     const mesure: Distance = { type: "distance", ...m, trace: nouveauTraceDistance(), etiquette };
     mesures.push(mesure);
-    jouerBruitage("cote");
     tracerDistance(mesure.trace, mesure.etiquette, mesure);
     dessinerListe();
     return;
   }
   if (reglages.mode === "chaine") {
     // Un clic près du premier point ferme le contour.
-    const debut = chaine.length >= 3 ? ecran(chaine[0].point) : null;
-    if (debut && Math.hypot(debut.x - e.clientX, debut.y - e.clientY) < 14) {
-      terminerChaine(true);
+    if (fermeture(e, chaine)) {
+      terminerChaine(true, false);
       return;
     }
     const p = pointSurface(chaine[chaine.length - 1] ?? null, v.point);
     if (chaine.length && p.distanceTo(chaine[chaine.length - 1].point) < 1e-4) return;
     chaine.push({ ...v, point: p });
-    jouerBruitage("cote_point");
     majApercus();
     retracer();
     majActions();
     return;
   }
   // Surface : un clic près du premier sommet ferme le polygone.
-  const debut = polygone.length >= 3 ? ecran(polygone[0].point) : null;
-  if (debut && Math.hypot(debut.x - e.clientX, debut.y - e.clientY) < 14) {
-    terminerSurface();
+  if (fermeture(e, polygone)) {
+    terminerSurface(false);
     return;
   }
   polygone.push({ ...v, point: pointSurface(polygone[polygone.length - 1] ?? null, v.point) });
-  jouerBruitage("cote_point");
   majApercus();
   retracer();
   majActions();
 }
 
 /** Nouvelle chaîne de cotes (une par côté). */
-function ajouterChaine(points: THREE.Vector3[], fermee: boolean, contour: boolean) {
+function ajouterChaine(points: THREE.Vector3[], fermee: boolean, contour: boolean, son = true) {
   const etiquette = cree("div", "cotes-chaine");
   calque.append(etiquette);
   const m: Chaine = { type: "chaine", points, fermee, contour, trace: nouveauTraceChaine(), etiquette };
   ecrireEtiquettesChaine(etiquette, points, fermee);
   mesures.push(m);
-  jouerBruitage("cote");
+  if (son) jouerBruitage("cote");
   tracerChaine(m.trace, m.etiquette, points, fermee);
   dessinerListe();
 }
 
-function terminerChaine(fermee: boolean) {
+function terminerChaine(fermee: boolean, son = true) {
   const points = chaine.map((p) => p.point);
   oublierSaisie();
   if (points.length < 2) {
     alerte("Une chaîne demande au moins 2 points.", 2500);
     return;
   }
-  ajouterChaine(points, fermee && points.length >= 3, false);
+  ajouterChaine(points, fermee && points.length >= 3, false, son);
 }
 
-function terminerSurface() {
+function terminerSurface(son = true) {
   const points = polygone.map((p) => p.point);
   oublierSaisie();
   if (points.length < 3) {
@@ -906,7 +914,7 @@ function terminerSurface() {
     etiquette,
   };
   mesures.push(mesure);
-  jouerBruitage("cote");
+  if (son) jouerBruitage("cote");
   tracerSurface(mesure.trace, mesure.etiquette, points, true);
   dessinerListe();
 }

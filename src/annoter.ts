@@ -1,268 +1,1356 @@
-// Éditeur d'annotation des captures et des photos : Filerobot Image Editor (Scaleflex,
-// licence MIT, github.com/scaleflex/filerobot-image-editor), chargé seulement quand on
-// annote. Flèches, texte, rectangles, ellipses, polygones, traits et crayon, avec couleur,
-// épaisseur, ombre et opacité ; chaque forme se déplace, se redimensionne et se supprime ;
-// annuler / rétablir ; zoom.
-// Les annotations restent modifiables : on garde leur description (designState) et l'image
-// d'origine ; l'image annotée est recalculée à chaque enregistrement.
-import { themeActuel } from "./theme";
+// Éditeur d'annotation des captures, des photos et des remarques, bâti sur Konva
+// (konvajs.org, licence MIT : dessin, sélection, poignées de transformation), à la manière
+// de l'éditeur de dessin de PaceApp.
+// - Crayon prêt dès l'ouverture ; flèche, trait, cadre, ellipse, nuage de révision, texte et
+//   bulle (texte relié à une flèche qui désigne un endroit de l'image).
+// - Échap : outil Sélection (toucher une annotation pour la choisir, la déplacer, la
+//   redimensionner ; Suppr pour l'effacer ; glisser dans le vide pour en choisir plusieurs).
+// - Ctrl+Z / Ctrl+Y (ou Ctrl+Maj+Z) : annuler / rétablir, aussi par les boutons.
+// - Molette ou pincement : zoom ; glisser à deux doigts, clic du milieu ou Espace : déplacer.
+// - Fermer sans enregistrer garde un brouillon sur l'appareil, repris à la réouverture.
+// Les annotations restent modifiables : elles sont gardées (formes en coordonnées de l'image)
+// à côté de l'image d'origine ; l'image annotée est recalculée à chaque enregistrement.
+import Konva from "konva";
+import { alerte } from "./noyau";
+import { ecrireBrouillon, effacerBrouillon, lireBrouillon } from "./brouillons";
 
 export type Annotations = Record<string, unknown>;
 export type ResultatAnnotation = { image: HTMLCanvasElement; annotations: Annotations | null };
 
-// Textes de l'éditeur (il n'a pas de français intégré ; les traductions en ligne sont coupées).
-const FR: Record<string, string> = {
-  name: "Nom",
-  save: "Enregistrer",
-  saveAs: "Enregistrer sous",
-  back: "Fermer",
-  loading: "Chargement…",
-  resetOperations: "Tout effacer",
-  changesLoseWarningHint: "Toutes les annotations seront effacées. Continuer ?",
-  discardChangesWarningHint: "Vos dernières annotations seront perdues.",
-  cancel: "Annuler",
-  apply: "Appliquer",
-  warning: "Attention",
-  confirm: "Confirmer",
-  discardChanges: "Fermer sans enregistrer",
-  undoTitle: "Annuler",
-  redoTitle: "Rétablir",
-  showImageTitle: "Voir l'image d'origine",
-  zoomInTitle: "Zoomer",
-  zoomOutTitle: "Dézoomer",
-  toggleZoomMenuTitle: "Zoom",
-  annotateTabLabel: "Annoter",
-  arrowTool: "Flèche",
-  ellipseTool: "Ellipse",
-  imageTool: "Image",
-  lineTool: "Trait",
-  penTool: "Crayon",
-  polygonTool: "Polygone",
-  sides: "Côtés",
-  rectangleTool: "Cadre",
-  cornerRadius: "Arrondi",
-  textTool: "Texte",
-  textSpacings: "Espacements",
-  textAlignment: "Alignement",
-  fontFamily: "Police",
-  size: "Taille",
-  letterSpacing: "Espacement",
-  lineHeight: "Interligne",
-  padding: "Marge",
-  paddings: "Marges",
-  shadow: "Ombre",
-  horizontal: "Horizontal",
-  vertical: "Vertical",
-  blur: "Flou",
-  opacity: "Opacité",
-  transparency: "Transparence",
-  position: "Position",
-  stroke: "Contour",
-  quality: "Qualité",
-  actualSize: "Taille réelle (100 %)",
-  fitSize: "Ajuster à l'écran",
-  tabsMenu: "Menu",
-  download: "Télécharger",
-  width: "Largeur",
-  height: "Hauteur",
-  invalidImageError: "Image illisible.",
-  mutualizedFailedToLoadImg: "L'image n'a pas pu être chargée.",
-  imageDimensionsHoverTitle: "Taille de l'image (largeur × hauteur)",
-};
+type Outil = "selection" | "crayon" | "fleche" | "trait" | "cadre" | "ellipse" | "nuage" | "texte" | "bulle";
+type Base = { id: string; couleur: string; ep: number };
+type Bulle = Base & { t: "bulle"; x: number; y: number; texte: string; taille: number; larg?: number; px: number; py: number };
+type Texte = Base & { t: "texte"; x: number; y: number; texte: string; taille: number; larg?: number };
+type Forme =
+  | (Base & { t: "crayon" | "fleche" | "trait"; pts: number[] })
+  | (Base & { t: "cadre" | "ellipse" | "nuage"; x: number; y: number; l: number; h: number })
+  | Texte
+  | Bulle;
 
-const ROUGE = "#ff3b30";
+const COULEURS = ["#ff3b30", "#ff8a1f", "#ffd60a", "#34c759", "#0a84ff", "#1b1f24", "#ffffff"];
+/** Épaisseurs (fin, moyen, épais) et tailles de texte, en unités d'image (voir `u`). */
+const EPAISSEURS = [2.2, 4, 7];
+const TAILLES = [15, 21, 30];
+const POLICE = "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif";
+const TRANSPARENT = "rgba(0,0,0,0)";
+const ACCENT = "#ff8a1f";
 
-/** Couleurs de l'éditeur accordées au thème de l'appli (orange NexBim pour l'accent). */
-function palette(): Record<string, string> {
-  const commun = {
-    "accent-primary": "#ff8a1f",
-    "accent-primary-hover": "#ff9a3d",
-    "accent-primary-active": "#e9760c",
-    "accent-stateless": "#ff8a1f",
-    "accent_0_5_opacity": "rgba(255, 138, 31, 0.05)",
-    "accent_1_2_opacity": "rgba(255, 138, 31, 0.12)",
-    "accent_1_8_opacity": "rgba(255, 138, 31, 0.18)",
-    "accent_2_8_opacity": "rgba(255, 138, 31, 0.28)",
-    "accent_4_0_opacity": "rgba(255, 138, 31, 0.4)",
-    "accent_0_5_5_opacity": "rgba(255, 138, 31, 0.55)",
-    "accent_0_7_opacity": "rgba(255, 138, 31, 0.7)",
-    "btn-primary-text": "#1a1206",
-    "link-primary": "#ff8a1f",
-  };
-  if (themeActuel() === "clair") {
-    return {
-      ...commun,
-      "bg-primary": "#ffffff",
-      "bg-secondary": "#e9edf1",
-      "bg-primary-active": "#fff1e2",
-      "bg-stateless": "#ffffff",
-      "bg-hover": "#f1f4f7",
-      "txt-primary": "#1b232d",
-      "txt-secondary": "#5b6776",
-      "icon-primary": "#1b232d",
-      "icons-secondary": "#5b6776",
-      "borders-primary": "#d3dae2",
-      "borders-secondary": "#e3e8ee",
-      "borders-strong": "#b9c3ce",
-      "light-shadow": "rgba(20, 32, 48, 0.12)",
-    };
+const OUTILS: { o: Outil; nom: string; touche: string; icone: string }[] = [
+  { o: "selection", nom: "Sélection", touche: "Échap", icone: '<path d="M5 3l14 7-6 2-2 6z"/>' },
+  { o: "crayon", nom: "Crayon", touche: "P", icone: '<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="M14 7l3 3"/>' },
+  { o: "fleche", nom: "Flèche", touche: "A", icone: '<path d="M5 19L19 5"/><path d="M9 5h10v10"/>' },
+  { o: "trait", nom: "Trait", touche: "L", icone: '<path d="M5 19L19 5"/>' },
+  { o: "cadre", nom: "Cadre", touche: "R", icone: '<rect x="4" y="6" width="16" height="12" rx="1"/>' },
+  { o: "ellipse", nom: "Ellipse", touche: "O", icone: '<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>' },
+  {
+    o: "nuage",
+    nom: "Nuage de révision",
+    touche: "N",
+    icone:
+      '<path d="M6 8a2 2 0 0 1 4-1 2 2 0 0 1 4 0 2 2 0 0 1 4 1 2 2 0 0 1 0 4 2 2 0 0 1 0 4 2 2 0 0 1-4 1 2 2 0 0 1-4 0 2 2 0 0 1-4-1 2 2 0 0 1 0-4 2 2 0 0 1 0-4z"/>',
+  },
+  { o: "texte", nom: "Texte", touche: "T", icone: '<path d="M5 6V4h14v2"/><path d="M12 4v16"/><path d="M9 20h6"/>' },
+  {
+    o: "bulle",
+    nom: "Bulle (texte + flèche)",
+    touche: "B",
+    icone: '<rect x="9" y="3" width="12" height="9" rx="2"/><path d="M11 12l-7 8"/><path d="M4 20l1-4M4 20l4-1"/>',
+  },
+];
+
+const svg = (corps: string, taille = 18) =>
+  `<svg viewBox="0 0 24 24" width="${taille}" height="${taille}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${corps}</svg>`;
+const ICONE_ANNULER = '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>';
+const ICONE_RETABLIR = '<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>';
+const ICONE_FERMER = '<path d="M6 6l12 12M18 6L6 18"/>';
+const ICONE_SUPPRIMER = '<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>';
+const ICONE_AJUSTER = '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>';
+
+const nouvelId = () => "a" + Math.random().toString(36).slice(2, 10);
+const arrondi = (v: number) => Math.round(v * 10) / 10;
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, classe = "", texte = "") {
+  const e = document.createElement(tag);
+  if (classe) e.className = classe;
+  if (texte) e.textContent = texte;
+  return e;
+}
+
+// --- Anciennes annotations (éditeur Filerobot des versions 1.98 et 1.99) -------------------
+
+type AncienneForme = Record<string, unknown> & { name?: string };
+
+function depuisAncien(a: Annotations, l: number): Forme[] {
+  const dims = a.shownImageDimensions as { width?: number } | undefined;
+  const k = dims?.width ? l / dims.width : 1;
+  const formes: Forme[] = [];
+  const nb = (v: unknown, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+  for (const x of Object.values((a.annotations ?? {}) as Record<string, AncienneForme>)) {
+    const couleur = String(x.stroke || x.fill || "#ff3b30");
+    const ep = Math.max(1, nb(x.strokeWidth, 4) * k);
+    const sx = nb(x.scaleX, 1);
+    const sy = nb(x.scaleY, 1);
+    const ox = nb(x.x);
+    const oy = nb(x.y);
+    const pts = Array.isArray(x.points) ? (x.points as number[]) : [];
+    const abs = (i: number, v: number) => arrondi((i % 2 === 0 ? ox + v * sx : oy + v * sy) * k);
+    if (x.name === "Pen" && pts.length >= 2) formes.push({ id: nouvelId(), t: "crayon", couleur, ep, pts: pts.map((v, i) => abs(i, v)) });
+    else if ((x.name === "Arrow" || x.name === "Line") && pts.length >= 4)
+      formes.push({ id: nouvelId(), t: x.name === "Arrow" ? "fleche" : "trait", couleur, ep, pts: pts.slice(0, 4).map((v, i) => abs(i, v)) });
+    else if (x.name === "Rect")
+      formes.push({ id: nouvelId(), t: "cadre", couleur, ep, x: ox * k, y: oy * k, l: nb(x.width) * sx * k, h: nb(x.height) * sy * k });
+    else if (x.name === "Ellipse") {
+      const rx = nb(x.radiusX) * sx * k;
+      const ry = nb(x.radiusY) * sy * k;
+      formes.push({ id: nouvelId(), t: "ellipse", couleur, ep, x: ox * k - rx, y: oy * k - ry, l: rx * 2, h: ry * 2 });
+    } else if (x.name === "Text" && String(x.text ?? "").trim())
+      formes.push({
+        id: nouvelId(),
+        t: "texte",
+        couleur: String(x.fill || "#ff3b30"),
+        ep: 4,
+        x: ox * k,
+        y: oy * k,
+        texte: String(x.text),
+        taille: nb(x.fontSize, 32) * sy * k,
+        larg: x.width ? nb(x.width) * sx * k : undefined,
+      });
   }
-  return {
-    ...commun,
-    "bg-primary": "#161b22",
-    "bg-secondary": "#0f1318",
-    "accent-primary-disabled": "#1b222b",
-    "accent-secondary-disabled": "#161b22",
-    "bg-primary-stateless": "#11161c",
-    "bg-primary-light": "#1b222b",
-    "bg-grey": "#232b35",
-    "bg-active": "#3a2a14",
-    "bg-primary-active": "#3a2a14",
-    "bg-stateless": "#1b222b",
-    "bg-hover": "#232b35",
-    "bg-base-light": "#1b222b",
-    "bg-base-medium": "#232b35",
-    "bg-primary-hover": "#232b35",
-    "bg-tooltip": "#232b35",
-    "txt-primary": "#e6ebf1",
-    "txt-secondary": "#8f9aa8",
-    "txt-secondary-invert": "#1b232d",
-    "txt-placeholder": "#6b7684",
-    "icon-primary": "#e6ebf1",
-    "icons-primary-opacity-0-6": "rgba(230, 235, 241, 0.6)",
-    "icons-secondary": "#8f9aa8",
-    "icons-placeholder": "#6b7684",
-    "icons-muted": "#6b7684",
-    "icons-primary-hover": "#ffffff",
-    "icons-secondary-hover": "#c9d1dc",
-    "btn-disabled-text": "#6b7684",
-    "btn-secondary-text": "#e6ebf1",
-    "borders-primary": "#2a323d",
-    "borders-primary-hover": "#3a4554",
-    "borders-secondary": "#232b35",
-    "borders-strong": "#3a4554",
-    "borders-invert": "#e6ebf1",
-    "borders-button": "#2a323d",
-    "borders-item": "#2a323d",
-    "borders-base-light": "#2a323d",
-    "borders-base-medium": "#3a4554",
-    "light-shadow": "rgba(0, 0, 0, 0.4)",
-    "medium-shadow": "rgba(0, 0, 0, 0.5)",
-    "large-shadow": "rgba(0, 0, 0, 0.6)",
-  };
+  return formes;
 }
 
-/** Retire ce qui n'est pas à garder (adresse de l'image, valeurs par défaut vides). */
-function nettoyer(etat: Record<string, unknown>): Annotations | null {
-  const a = (etat?.annotations ?? {}) as Record<string, unknown>;
-  if (!Object.keys(a).length) return null;
-  const { imgSrc: _source, ...reste } = etat;
-  return reste;
+function formesDe(a: Annotations | null | undefined, l: number): Forme[] {
+  if (!a) return [];
+  if (a.v === 2 && Array.isArray(a.formes)) return structuredClone(a.formes as Forme[]);
+  if (a.annotations) return depuisAncien(a, l);
+  return [];
 }
+
+// --- Géométrie ------------------------------------------------------------------------------
+
+/** Point d'attache de la flèche d'une bulle : bord de la bulle, vers la pointe. */
+function ancreBulle(x: number, y: number, w: number, h: number, px: number, py: number) {
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const dx = px - cx;
+  const dy = py - cy;
+  if (!dx && !dy) return { x: cx, y: cy };
+  const t = Math.min(dx ? w / 2 / Math.abs(dx) : Infinity, dy ? h / 2 / Math.abs(dy) : Infinity);
+  return Number.isFinite(t) ? { x: cx + dx * t, y: cy + dy * t } : { x: cx, y: cy };
+}
+
+/** Nuage de révision : arcs bombés vers l'extérieur le long du rectangle. */
+function dessinerNuage(ctx: Konva.Context, forme: Konva.Shape) {
+  const l = forme.width();
+  const h = forme.height();
+  const r = Math.max(4, Math.min(Math.min(l, h) / 4, (forme.getAttr("arc") as number) || 24));
+  const coins = [
+    [0, 0],
+    [l, 0],
+    [l, h],
+    [0, h],
+  ];
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  for (let c = 0; c < 4; c++) {
+    const [ax, ay] = coins[c];
+    const [bx, by] = coins[(c + 1) % 4];
+    const long = Math.hypot(bx - ax, by - ay);
+    const n = Math.max(1, Math.round(long / (r * 1.6)));
+    // Normale extérieure du côté (rectangle parcouru dans le sens horaire à l'écran).
+    const nx = (by - ay) / (long || 1);
+    const ny = -(bx - ax) / (long || 1);
+    for (let i = 0; i < n; i++) {
+      const x1 = ax + ((bx - ax) * (i + 1)) / n;
+      const y1 = ay + ((by - ay) * (i + 1)) / n;
+      const mx = ax + ((bx - ax) * (i + 0.5)) / n - nx * (long / n) * 0.55;
+      const my = ay + ((by - ay) * (i + 0.5)) / n - ny * (long / n) * 0.55;
+      ctx.quadraticCurveTo(mx, my, x1, y1);
+    }
+  }
+  ctx.closePath();
+  ctx.fillStrokeShape(forme);
+}
+
+// --- Éditeur ---------------------------------------------------------------------------------
 
 let ouvert = false;
 
 /**
- * Ouvre l'éditeur sur une image (adresse) ; « annotations » : celles d'avant, à reprendre.
- * Rend l'image annotée et la description des annotations, ou null si l'on ferme sans enregistrer.
+ * Ouvre l'éditeur sur une image (adresse) ; « annotations » : celles enregistrées, reprises
+ * pour être modifiées ; « cle » : identifie l'image pour garder un brouillon.
+ * Rend l'image annotée et ses annotations, ou null si l'on ferme sans enregistrer.
  */
-export async function annoterImage(source: string, annotations?: Annotations | null): Promise<ResultatAnnotation | null> {
+export async function annoterImage(
+  source: string,
+  annotations?: Annotations | null,
+  cle?: string,
+): Promise<ResultatAnnotation | null> {
   if (ouvert) return null;
   ouvert = true;
-  const ecran = document.createElement("div");
-  ecran.className = "annoter-fie";
-  ecran.setAttribute("role", "dialog");
-  ecran.setAttribute("aria-label", "Annoter l'image");
-  const attente = document.createElement("div");
-  attente.className = "annoter-fie-attente";
-  attente.textContent = "Ouverture de l'éditeur…";
-  ecran.append(attente);
-  document.body.append(ecran);
-
-  // Le clavier reste à l'éditeur : pas de raccourcis de la maquette (H, Suppr, Ctrl+Z…).
-  const garder = (e: KeyboardEvent) => e.stopPropagation();
-  ecran.addEventListener("keydown", garder);
-  ecran.addEventListener("keyup", garder);
-  const dehors = (e: KeyboardEvent) => {
-    if (!ecran.contains(e.target as Node)) e.stopImmediatePropagation();
-  };
-  window.addEventListener("keydown", dehors, true);
-
-  let Editeur: typeof import("filerobot-image-editor").default;
+  const image = new Image();
+  image.crossOrigin = "anonymous";
   try {
-    Editeur = (await import("filerobot-image-editor")).default;
+    await new Promise<void>((ok, ko) => {
+      image.onload = () => ok();
+      image.onerror = () => ko(new Error("image"));
+      image.src = source;
+    });
   } catch (e) {
-    console.error("Éditeur d'annotation", e);
-    window.removeEventListener("keydown", dehors, true);
-    ecran.remove();
     ouvert = false;
     throw e;
   }
-  // Onglet et outil par défaut (noms de la bibliothèque : « Annotate », « Arrow »).
-  const TABS = { ANNOTATE: "Annotate" } as const;
-  const TOOLS = { ARROW: "Arrow" } as const;
-  const zone = document.createElement("div");
-  zone.className = "annoter-fie-zone";
-  ecran.replaceChildren(zone);
-
-  return new Promise<ResultatAnnotation | null>((resoudre) => {
-    let fini = false;
-    // eslint-disable-next-line prefer-const
-    let editeur: InstanceType<typeof Editeur>;
-    const finir = (r: ResultatAnnotation | null) => {
-      if (fini) return;
-      fini = true;
-      window.removeEventListener("keydown", dehors, true);
-      // Caché tout de suite, démonté un peu après : l'éditeur (Konva) finit ses dessins en
-      // cours ; le démonter pendant un dessin laisserait des erreurs à chaque image.
-      ecran.style.visibility = "hidden";
-      ecran.style.pointerEvents = "none";
-      window.setTimeout(() => {
-        try {
-          editeur.terminate();
-        } catch {
-          // Déjà démonté.
-        }
-        ecran.remove();
+  return new Promise((resoudre) => {
+    try {
+      new Editeur(image, annotations ?? null, cle ?? null, (r) => {
         ouvert = false;
-      }, 400);
-      resoudre(r);
-    };
-    editeur = new Editeur(zone, {
-      source,
-      loadableDesignState: (annotations ?? undefined) as never,
-      tabsIds: [TABS.ANNOTATE],
-      defaultTabId: TABS.ANNOTATE,
-      defaultToolId: TOOLS.ARROW,
-      annotationsCommon: { fill: ROUGE, stroke: ROUGE, strokeWidth: 0, opacity: 1 },
-      Text: { text: "Texte", fontSize: 32, fontFamily: "Arial", fonts: [{ label: "Arial", value: "Arial" }, { label: "Verdana", value: "Verdana" }, { label: "Georgia", value: "Georgia" }], fill: ROUGE },
-      Arrow: { strokeWidth: 6, stroke: ROUGE, fill: ROUGE, lineCap: "round" },
-      Line: { strokeWidth: 5, stroke: ROUGE, lineCap: "round" },
-      Pen: { strokeWidth: 5, stroke: ROUGE, tension: 0.5, lineCap: "round", selectAnnotationAfterDrawing: false },
-      Rect: { cornerRadius: 0, fill: "rgba(0,0,0,0)", stroke: ROUGE, strokeWidth: 5 },
-      Ellipse: { fill: "rgba(0,0,0,0)", stroke: ROUGE, strokeWidth: 5 },
-      Polygon: { sides: 3, fill: "rgba(0,0,0,0)", stroke: ROUGE, strokeWidth: 5 },
-      Image: { disableUpload: true, gallery: [] },
-      theme: { palette: palette(), typography: { fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" } },
-      translations: FR,
-      language: "fr",
-      useBackendTranslations: false,
-      showBackButton: true,
-      useZoomPresetsMenu: true,
-      avoidChangesNotSavedAlertOnLeave: true,
-      defaultSavedImageType: "jpeg",
-      defaultSavedImageQuality: 0.88,
-      savingPixelRatio: 1,
-      previewPixelRatio: Math.min(2, window.devicePixelRatio || 1),
-      // Pas de fenêtre « Enregistrer sous » : on garde l'image et ses annotations directement.
-      onBeforeSave: () => false,
-      onSave: (image: { imageCanvas?: HTMLCanvasElement }, etat: unknown) => {
-        const toile = image.imageCanvas;
-        if (!toile) return finir(null);
-        finir({ image: toile, annotations: nettoyer(etat as unknown as Record<string, unknown>) });
-      },
-      onClose: () => finir(null),
-    } as never);
-    editeur.render();
+        resoudre(r);
+      });
+    } catch (e) {
+      ouvert = false;
+      throw e;
+    }
   });
+}
+
+class Editeur {
+  private readonly l: number;
+  private readonly h: number;
+  /** Unité de taille : un millième du grand côté de l'image (traits et textes proportionnés). */
+  private readonly u: number;
+  private formes: Forme[];
+  private readonly initial: string;
+  private historique: string[] = [];
+  private position = 0;
+  private outil: Outil = "crayon";
+  private couleur = COULEURS[0];
+  private niveau = 1;
+  private choisis = new Set<string>();
+
+  private readonly ecran: HTMLDivElement;
+  private readonly zone: HTMLDivElement;
+  private readonly boutonsOutils = new Map<Outil, HTMLButtonElement>();
+  private readonly pastilles: HTMLButtonElement[] = [];
+  private readonly epaisseurs: HTMLButtonElement[] = [];
+  private readonly btnAnnuler: HTMLButtonElement;
+  private readonly btnRetablir: HTMLButtonElement;
+  private readonly btnSupprimer: HTMLButtonElement;
+  private readonly bandeau: HTMLDivElement;
+  private readonly aide: HTMLDivElement;
+
+  private readonly stage: Konva.Stage;
+  private readonly calque: Konva.Layer;
+  private readonly monde: Konva.Group;
+  private readonly groupeFormes: Konva.Group;
+  private readonly groupePoignees: Konva.Group;
+  private readonly transformateur: Konva.Transformer;
+  private readonly lasso: Konva.Rect;
+
+  private enCours: { forme: Forme; noeud: Konva.Node; depart: { x: number; y: number } } | null = null;
+  private saisie: { forme: Texte | Bulle; zone: HTMLTextAreaElement } | null = null;
+  private pointeurs = new Map<number, { x: number; y: number }>();
+  private pincement: { d: number; c: { x: number; y: number }; echelle: number; pos: { x: number; y: number } } | null = null;
+  private glisse: { x: number; y: number; pos: { x: number; y: number } } | null = null;
+  private selectionRect: { x: number; y: number } | null = null;
+  private espace = false;
+  private deplacement: { ids: string[]; depart: Map<string, { x: number; y: number }> } | null = null;
+  private readonly observateur: ResizeObserver;
+  private fini = false;
+
+  constructor(
+    image: HTMLImageElement,
+    annotations: Annotations | null,
+    private readonly cle: string | null,
+    private readonly terminer: (r: ResultatAnnotation | null) => void,
+  ) {
+    this.l = image.naturalWidth;
+    this.h = image.naturalHeight;
+    this.u = Math.max(this.l, this.h) / 1000;
+    this.formes = formesDe(annotations, this.l);
+    this.initial = JSON.stringify(this.formes);
+
+    // --- Interface
+    this.ecran = element("div", "annoter");
+    this.ecran.setAttribute("role", "dialog");
+    this.ecran.setAttribute("aria-label", "Annoter l'image");
+    const haut = element("div", "annoter-haut");
+    const fermer = this.bouton("annoter-btn", svg(ICONE_FERMER, 16) + "<span>Fermer</span>", "Fermer (le dessin reste en brouillon)", () => this.fermer());
+    this.bandeau = element("div", "annoter-bandeau");
+    this.bandeau.hidden = true;
+    this.btnAnnuler = this.bouton("annoter-btn icone", svg(ICONE_ANNULER), "Annuler (Ctrl+Z)", () => this.annuler());
+    this.btnRetablir = this.bouton("annoter-btn icone", svg(ICONE_RETABLIR), "Rétablir (Ctrl+Y)", () => this.retablir());
+    const ajuster = this.bouton("annoter-btn icone", svg(ICONE_AJUSTER), "Ajuster à l'écran (F)", () => this.ajuster());
+    const enregistrer = this.bouton("annoter-btn principal", "Enregistrer", "Enregistrer l'annotation (Ctrl+Entrée)", () => this.enregistrer());
+    haut.append(fermer, element("strong", "annoter-titre", "Annoter"), this.bandeau, element("span", "annoter-espace"), this.btnAnnuler, this.btnRetablir, ajuster, enregistrer);
+
+    const barre = element("div", "annoter-outils");
+    for (const d of OUTILS) {
+      const b = this.bouton("annoter-outil", svg(d.icone), `${d.nom} (${d.touche})`, () => this.choisirOutil(d.o));
+      b.setAttribute("aria-label", d.nom);
+      this.boutonsOutils.set(d.o, b);
+      barre.append(b);
+    }
+    barre.append(element("span", "annoter-separateur"));
+    for (const c of COULEURS) {
+      const b = this.bouton("annoter-couleur", "", "Couleur", () => this.choisirCouleur(c));
+      b.style.setProperty("--c", c);
+      b.setAttribute("aria-label", `Couleur ${c}`);
+      this.pastilles.push(b);
+      barre.append(b);
+    }
+    barre.append(element("span", "annoter-separateur"));
+    ["Fin", "Moyen", "Épais"].forEach((nom, i) => {
+      const b = this.bouton("annoter-epaisseur", `<i style="--e:${2 + i * 2.5}px"></i>`, `Épaisseur et taille du texte : ${nom.toLowerCase()}`, () => this.choisirNiveau(i));
+      b.setAttribute("aria-label", nom);
+      this.epaisseurs.push(b);
+      barre.append(b);
+    });
+    barre.append(element("span", "annoter-separateur"));
+    this.btnSupprimer = this.bouton("annoter-outil danger", svg(ICONE_SUPPRIMER), "Supprimer la sélection (Suppr)", () => this.supprimerChoisis());
+    barre.append(this.btnSupprimer);
+
+    const corps = element("div", "annoter-corps");
+    this.zone = element("div", "annoter-zone");
+    this.aide = element("div", "annoter-aide");
+    const conteneur = element("div", "annoter-scene");
+    this.zone.append(conteneur, this.aide);
+    corps.append(barre, this.zone);
+    this.ecran.append(haut, corps);
+    document.body.append(this.ecran);
+
+    // --- Scène Konva : l'image et les formes dans un groupe zoomé et déplacé ensemble.
+    this.stage = new Konva.Stage({ container: conteneur, width: this.zone.clientWidth || 800, height: this.zone.clientHeight || 600 });
+    this.calque = new Konva.Layer();
+    this.stage.add(this.calque);
+    this.monde = new Konva.Group();
+    this.monde.add(new Konva.Image({ image, width: this.l, height: this.h, name: "fond" }));
+    this.groupeFormes = new Konva.Group();
+    this.groupePoignees = new Konva.Group();
+    this.lasso = new Konva.Rect({ visible: false, fill: "rgba(255,138,31,0.08)", stroke: ACCENT, dash: [6, 4], strokeScaleEnabled: false, listening: false });
+    this.monde.add(this.groupeFormes, this.lasso);
+    this.transformateur = new Konva.Transformer({
+      rotateEnabled: false,
+      flipEnabled: false,
+      ignoreStroke: true,
+      borderStroke: ACCENT,
+      borderStrokeWidth: 1.5,
+      anchorStroke: ACCENT,
+      anchorFill: "#ffffff",
+      anchorSize: 10,
+      anchorCornerRadius: 3,
+      padding: 4,
+      keepRatio: false,
+      boundBoxFunc: (vieux, neuf) => (Math.abs(neuf.width) < 8 || Math.abs(neuf.height) < 8 ? vieux : neuf),
+    });
+    this.calque.add(this.monde, this.transformateur, this.groupePoignees);
+    this.transformateur.on("transformend", () => this.finTransformation());
+
+    // Brouillon laissé la dernière fois (fermé sans enregistrer) : on le reprend.
+    const brouillon = cle ? lireBrouillon(cle) : null;
+    if (brouillon && JSON.stringify(brouillon.formes) !== this.initial) {
+      this.formes = brouillon.formes as Forme[];
+      this.montrerBandeau();
+    }
+    this.historique = [JSON.stringify(this.formes)];
+
+    this.ecouter();
+    this.observateur = new ResizeObserver(() => this.redimensionner());
+    this.observateur.observe(this.zone);
+    this.redimensionner(true);
+    this.choisirCouleur(this.couleur);
+    this.choisirNiveau(1);
+    this.choisirOutil("crayon");
+  }
+
+  // --- Interface -------------------------------------------------------------------------
+
+  private bouton(classe: string, html: string, titre: string, action: () => void) {
+    const b = element("button", classe);
+    b.type = "button";
+    b.innerHTML = html;
+    b.title = titre;
+    // Le bouton ne garde pas le focus : le clavier reste aux raccourcis de l'éditeur.
+    b.addEventListener("pointerdown", (e) => e.preventDefault());
+    b.addEventListener("click", (e) => {
+      e.preventDefault();
+      action();
+    });
+    return b;
+  }
+
+  private montrerBandeau() {
+    this.bandeau.hidden = false;
+    const abandon = element("button", "annoter-lien", "Revenir à la version enregistrée");
+    abandon.type = "button";
+    abandon.addEventListener("click", () => {
+      if (this.cle) effacerBrouillon(this.cle);
+      this.formes = JSON.parse(this.initial);
+      this.choisis.clear();
+      this.valider();
+      this.redessiner();
+      this.bandeau.hidden = true;
+    });
+    this.bandeau.replaceChildren(element("span", "", "Brouillon repris"), abandon);
+  }
+
+  private choisirOutil(o: Outil) {
+    this.terminerSaisie();
+    this.annulerTrace();
+    this.outil = o;
+    if (o !== "selection") this.choisis.clear();
+    for (const [k, b] of this.boutonsOutils) {
+      b.classList.toggle("actif", k === o);
+      b.setAttribute("aria-pressed", String(k === o));
+    }
+    this.curseur();
+    this.aide.textContent =
+      o === "selection"
+        ? "Touchez une annotation pour la choisir, la déplacer ou la redimensionner · Suppr : effacer · glisser dans le vide : en choisir plusieurs · double-clic sur un texte : le modifier"
+        : o === "bulle"
+          ? "Touchez l'endroit à désigner, glissez jusqu'à la place de la bulle, puis écrivez · Échap : sélection"
+          : o === "texte"
+            ? "Touchez l'image pour écrire · Entrée : valider · Maj+Entrée : nouvelle ligne · Échap : sélection"
+            : "Dessinez sur l'image · Maj : droit ou carré · Échap : sélection · Ctrl+Z : annuler";
+    this.redessiner();
+  }
+
+  private curseur() {
+    const o = this.outil;
+    this.stage.container().style.cursor = this.espace ? "grab" : o === "selection" ? "default" : o === "texte" ? "text" : "crosshair";
+  }
+
+  private choisirCouleur(c: string) {
+    this.couleur = c;
+    this.pastilles.forEach((b, i) => b.classList.toggle("actif", COULEURS[i] === c));
+    if (this.choisis.size) {
+      for (const f of this.formesChoisies()) f.couleur = c;
+      this.valider();
+      this.redessiner();
+    }
+  }
+
+  private choisirNiveau(i: number) {
+    this.niveau = i;
+    this.epaisseurs.forEach((b, k) => b.classList.toggle("actif", k === i));
+    if (this.choisis.size) {
+      for (const f of this.formesChoisies()) {
+        f.ep = EPAISSEURS[i] * this.u;
+        if (f.t === "texte" || f.t === "bulle") f.taille = TAILLES[i] * this.u;
+      }
+      this.valider();
+      this.redessiner();
+    }
+  }
+
+  private majBoutons() {
+    this.btnAnnuler.disabled = this.position <= 0 && !this.saisie;
+    this.btnRetablir.disabled = this.position >= this.historique.length - 1;
+    this.btnSupprimer.disabled = this.choisis.size === 0;
+  }
+
+  // --- Vue : zoom et déplacement -------------------------------------------------------------
+
+  private redimensionner(ajuster = false) {
+    const w = this.zone.clientWidth;
+    const h = this.zone.clientHeight;
+    if (!w || !h) return;
+    this.stage.size({ width: w, height: h });
+    if (ajuster) this.ajuster();
+    else this.apresZoom();
+  }
+
+  private ajuster() {
+    const w = this.stage.width();
+    const h = this.stage.height();
+    const s = Math.min((w - 24) / this.l, (h - 24) / this.h);
+    this.monde.scale({ x: s, y: s });
+    this.monde.position({ x: (w - this.l * s) / 2, y: (h - this.h * s) / 2 });
+    this.apresZoom();
+  }
+
+  private zoomer(facteur: number, centre: { x: number; y: number }) {
+    const ancien = this.monde.scaleX();
+    const base = Math.min(this.stage.width() / this.l, this.stage.height() / this.h);
+    const s = Math.min(Math.max(ancien * facteur, base * 0.3), base * 12);
+    const p = this.monde.position();
+    const m = { x: (centre.x - p.x) / ancien, y: (centre.y - p.y) / ancien };
+    this.monde.scale({ x: s, y: s });
+    this.monde.position({ x: centre.x - m.x * s, y: centre.y - m.y * s });
+    this.apresZoom();
+  }
+
+  /** Les traits fins se touchent aussi facilement quel que soit le zoom. */
+  private apresZoom() {
+    const s = this.monde.scaleX() || 1;
+    this.groupeFormes.find("Line, Arrow").forEach((n) => (n as Konva.Line).hitStrokeWidth(Math.max((n as Konva.Line).strokeWidth(), 16 / s)));
+    this.majPoignees();
+    if (this.saisie) this.placerSaisie();
+    this.calque.batchDraw();
+  }
+
+  /** Position dans l'image d'un point de la scène. */
+  private versImage(p: { x: number; y: number }) {
+    const s = this.monde.scaleX();
+    const o = this.monde.position();
+    return { x: (p.x - o.x) / s, y: (p.y - o.y) / s };
+  }
+
+  // --- Formes : modèle → dessin ----------------------------------------------------------
+
+  private formesChoisies() {
+    return this.formes.filter((f) => this.choisis.has(f.id));
+  }
+
+  private noeud(f: Forme): Konva.Shape | Konva.Group {
+    const ecoute = this.outil === "selection";
+    const commun = { id: f.id, name: "forme", listening: ecoute, draggable: ecoute };
+    const clic = Math.max(f.ep, 16 / (this.monde.scaleX() || 1));
+    switch (f.t) {
+      case "crayon":
+        return new Konva.Line({ ...commun, points: f.pts, stroke: f.couleur, strokeWidth: f.ep, tension: 0.35, lineCap: "round", lineJoin: "round", hitStrokeWidth: clic });
+      case "trait":
+        return new Konva.Line({ ...commun, points: f.pts, stroke: f.couleur, strokeWidth: f.ep, lineCap: "round", hitStrokeWidth: clic });
+      case "fleche":
+        return new Konva.Arrow({
+          ...commun,
+          points: f.pts,
+          stroke: f.couleur,
+          fill: f.couleur,
+          strokeWidth: f.ep,
+          pointerLength: f.ep * 3.4,
+          pointerWidth: f.ep * 3.2,
+          lineCap: "round",
+          lineJoin: "round",
+          hitStrokeWidth: clic,
+        });
+      case "cadre":
+        return new Konva.Rect({ ...commun, x: f.x, y: f.y, width: f.l, height: f.h, stroke: f.couleur, strokeWidth: f.ep, fill: TRANSPARENT, cornerRadius: f.ep });
+      case "ellipse":
+        return new Konva.Ellipse({ ...commun, x: f.x + f.l / 2, y: f.y + f.h / 2, radiusX: f.l / 2, radiusY: f.h / 2, stroke: f.couleur, strokeWidth: f.ep, fill: TRANSPARENT });
+      case "nuage":
+        return new Konva.Shape({
+          ...commun,
+          x: f.x,
+          y: f.y,
+          width: f.l,
+          height: f.h,
+          stroke: f.couleur,
+          strokeWidth: f.ep,
+          fill: TRANSPARENT,
+          lineJoin: "round",
+          arc: 16 * this.u,
+          sceneFunc: dessinerNuage,
+        });
+      case "texte":
+        return new Konva.Text({
+          ...commun,
+          x: f.x,
+          y: f.y,
+          text: f.texte || " ",
+          fontSize: f.taille,
+          fontFamily: POLICE,
+          fontStyle: "bold",
+          lineHeight: 1.18,
+          fill: f.couleur,
+          // Liseré clair (ou foncé pour un texte blanc) : lisible sur n'importe quel fond.
+          stroke: f.couleur === "#ffffff" ? "#1b1f24" : "#ffffff",
+          strokeWidth: f.taille * 0.16,
+          fillAfterStrokeEnabled: true,
+          width: f.larg,
+          wrap: "word",
+        });
+      case "bulle":
+        return this.groupeBulle(f, commun);
+    }
+  }
+
+  private mesureBulle(f: Bulle) {
+    const texte = new Konva.Text({
+      text: f.texte || " ",
+      fontSize: f.taille,
+      fontFamily: POLICE,
+      fontStyle: "600",
+      lineHeight: 1.2,
+      padding: f.taille * 0.5,
+      fill: "#1b232d",
+      wrap: "word",
+      name: "texte-bulle",
+    });
+    const max = Math.max(this.l * 0.42, f.taille * 8);
+    if (f.larg) texte.width(f.larg);
+    else if (texte.width() > max) texte.width(max);
+    return texte;
+  }
+
+  private groupeBulle(f: Bulle, commun: Konva.ContainerConfig) {
+    const g = new Konva.Group({ ...commun, x: f.x, y: f.y });
+    const texte = this.mesureBulle(f);
+    const w = texte.width();
+    const h = texte.height();
+    const fleche = new Konva.Arrow({
+      points: this.pointsBulle(f, w, h, f.x, f.y),
+      stroke: f.couleur,
+      fill: f.couleur,
+      strokeWidth: f.ep,
+      pointerLength: f.ep * 3.2,
+      pointerWidth: f.ep * 3,
+      lineCap: "round",
+      name: "fleche-bulle",
+      hitStrokeWidth: Math.max(f.ep, 16 / (this.monde.scaleX() || 1)),
+    });
+    const cadre = new Konva.Rect({
+      width: w,
+      height: h,
+      fill: "#ffffff",
+      stroke: f.couleur,
+      strokeWidth: Math.max(1, f.ep * 0.7),
+      cornerRadius: Math.min(f.taille * 0.5, h / 2),
+      shadowColor: "rgba(0,0,0,0.3)",
+      shadowBlur: f.ep * 2.5,
+      shadowOffsetY: f.ep * 0.6,
+      name: "cadre-bulle",
+    });
+    g.add(fleche, cadre, texte);
+    g.setAttr("taille", { w, h });
+    return g;
+  }
+
+  /** Flèche d'une bulle placée en (x, y) : du bord de la bulle à la pointe (fixe). */
+  private pointsBulle(f: Bulle, w: number, h: number, x: number, y: number) {
+    const a = ancreBulle(x, y, w, h, f.px, f.py);
+    return [a.x - x, a.y - y, f.px - x, f.py - y];
+  }
+
+  private noeudDe(id: string) {
+    return this.groupeFormes.getChildren().find((n) => n.id() === id) ?? null;
+  }
+
+  private redessiner() {
+    this.groupeFormes.destroyChildren();
+    for (const f of this.formes) {
+      const n = this.noeud(f);
+      this.brancher(n, f);
+      this.groupeFormes.add(n);
+      if (this.saisie?.forme.id === f.id) this.cacherTexte(n);
+    }
+    this.majSelection();
+  }
+
+  /** Remplace le dessin d'une seule forme (saisie de texte en cours). */
+  private remplacer(f: Forme) {
+    const ancien = this.noeudDe(f.id);
+    const n = this.noeud(f);
+    this.brancher(n, f);
+    this.groupeFormes.add(n);
+    if (ancien) {
+      n.zIndex(ancien.zIndex());
+      ancien.destroy();
+    }
+    if (this.saisie?.forme.id === f.id) this.cacherTexte(n);
+    this.majSelection();
+  }
+
+  private cacherTexte(n: Konva.Node) {
+    if (n instanceof Konva.Text) n.opacity(0);
+    else (n as Konva.Group).findOne(".texte-bulle")?.opacity(0);
+  }
+
+  /** Événements d'une forme : déplacement (avec toute la sélection), double-clic. */
+  private brancher(n: Konva.Node, f: Forme) {
+    n.on("dragstart", (e) => {
+      if (!this.choisis.has(f.id)) {
+        if (!(e.evt as MouseEvent | undefined)?.shiftKey) this.choisis.clear();
+        this.choisis.add(f.id);
+        this.majSelection();
+      }
+      const depart = new Map<string, { x: number; y: number }>();
+      for (const id of this.choisis) {
+        const m = this.noeudDe(id);
+        if (m) depart.set(id, m.position());
+      }
+      this.deplacement = { ids: [...this.choisis], depart };
+      this.groupePoignees.visible(false);
+    });
+    n.on("dragmove", () => {
+      const d = this.deplacement;
+      if (!d) return;
+      const p0 = d.depart.get(f.id);
+      if (!p0) return;
+      const dx = n.x() - p0.x;
+      const dy = n.y() - p0.y;
+      for (const id of d.ids) {
+        const m = this.noeudDe(id);
+        const p = d.depart.get(id);
+        if (!m || !p) continue;
+        if (m !== n) m.position({ x: p.x + dx, y: p.y + dy });
+        // Bulle : la pointe reste où elle est, la flèche suit la bulle.
+        const fm = this.formes.find((x) => x.id === id);
+        if (fm?.t === "bulle") {
+          const t = m.getAttr("taille") as { w: number; h: number };
+          (m as Konva.Group).findOne<Konva.Arrow>(".fleche-bulle")?.points(this.pointsBulle(fm, t.w, t.h, m.x(), m.y()));
+        }
+      }
+    });
+    n.on("dragend", () => {
+      const d = this.deplacement;
+      this.deplacement = null;
+      this.groupePoignees.visible(true);
+      if (!d) return;
+      for (const id of d.ids) {
+        const m = this.noeudDe(id);
+        const fm = this.formes.find((x) => x.id === id);
+        if (m && fm) this.fixerPosition(fm, m);
+      }
+      this.valider();
+      this.redessiner();
+    });
+    n.on("dblclick dbltap", () => {
+      if (this.outil === "selection" && (f.t === "texte" || f.t === "bulle")) this.ouvrirSaisie(f);
+    });
+  }
+
+  /** Reporte dans le modèle la position d'un dessin déplacé. */
+  private fixerPosition(f: Forme, n: Konva.Node) {
+    if ("pts" in f) {
+      const dx = n.x();
+      const dy = n.y();
+      f.pts = f.pts.map((v, i) => arrondi(v + (i % 2 ? dy : dx)));
+    } else if (f.t === "ellipse") {
+      f.x = n.x() - f.l / 2;
+      f.y = n.y() - f.h / 2;
+    } else {
+      f.x = n.x();
+      f.y = n.y();
+    }
+  }
+
+  /** Fin d'un redimensionnement : l'échelle est intégrée aux dimensions de la forme. */
+  private finTransformation() {
+    for (const n of this.transformateur.nodes()) {
+      const f = this.formes.find((x) => x.id === n.id());
+      if (!f) continue;
+      const sx = Math.abs(n.scaleX());
+      const sy = Math.abs(n.scaleY());
+      if ("pts" in f) {
+        const t = n.getTransform();
+        const pts: number[] = [];
+        for (let i = 0; i + 1 < f.pts.length; i += 2) {
+          const p = t.point({ x: f.pts[i], y: f.pts[i + 1] });
+          pts.push(arrondi(p.x), arrondi(p.y));
+        }
+        f.pts = pts;
+      } else if (f.t === "cadre" || f.t === "nuage") {
+        f.x = n.x();
+        f.y = n.y();
+        f.l = Math.max(4, f.l * sx);
+        f.h = Math.max(4, f.h * sy);
+      } else if (f.t === "ellipse") {
+        f.l = Math.max(4, f.l * sx);
+        f.h = Math.max(4, f.h * sy);
+        f.x = n.x() - f.l / 2;
+        f.y = n.y() - f.h / 2;
+      } else if (f.t === "texte") {
+        f.x = n.x();
+        f.y = n.y();
+        f.taille = Math.max(6, f.taille * sy);
+        if (f.larg) f.larg *= sx;
+      } else {
+        f.x = n.x();
+        f.y = n.y();
+      }
+    }
+    this.valider();
+    this.redessiner();
+  }
+
+  // --- Sélection et poignées -------------------------------------------------------------
+
+  private majSelection() {
+    for (const id of [...this.choisis]) if (!this.formes.some((f) => f.id === id)) this.choisis.delete(id);
+    const noeuds = [...this.choisis].map((id) => this.noeudDe(id)).filter((n) => !!n) as Konva.Node[];
+    const seule = this.choisis.size === 1 ? this.formesChoisies()[0] : null;
+    const sansCadre = !!seule && (seule.t === "trait" || seule.t === "fleche");
+    this.transformateur.nodes(this.outil === "selection" && !this.saisie && !sansCadre ? noeuds : []);
+    this.transformateur.resizeEnabled(!this.formesChoisies().some((f) => f.t === "bulle"));
+    this.transformateur.keepRatio(seule?.t === "texte");
+    this.transformateur.enabledAnchors(
+      seule?.t === "texte"
+        ? ["top-left", "top-right", "bottom-left", "bottom-right"]
+        : ["top-left", "top-center", "top-right", "middle-right", "middle-left", "bottom-left", "bottom-center", "bottom-right"],
+    );
+    this.majPoignees();
+    this.majBoutons();
+    this.calque.batchDraw();
+  }
+
+  /** Poignées d'extrémités (trait, flèche) et de pointe (bulle), en coordonnées de la scène. */
+  private majPoignees() {
+    this.groupePoignees.destroyChildren();
+    if (this.outil !== "selection" || this.choisis.size !== 1 || this.saisie) return;
+    const f = this.formesChoisies()[0];
+    if (!f) return;
+    const points: { x: number; y: number; regler: (x: number, y: number) => void }[] = [];
+    if (f.t === "trait" || f.t === "fleche") {
+      points.push({ x: f.pts[0], y: f.pts[1], regler: (x, y) => ((f.pts[0] = x), (f.pts[1] = y)) });
+      points.push({ x: f.pts[2], y: f.pts[3], regler: (x, y) => ((f.pts[2] = x), (f.pts[3] = y)) });
+    } else if (f.t === "bulle") {
+      points.push({ x: f.px, y: f.py, regler: (x, y) => ((f.px = x), (f.py = y)) });
+    }
+    const s = this.monde.scaleX();
+    const o = this.monde.position();
+    for (const p of points) {
+      const c = new Konva.Circle({
+        x: o.x + p.x * s,
+        y: o.y + p.y * s,
+        radius: 7,
+        fill: "#ffffff",
+        stroke: ACCENT,
+        strokeWidth: 2.5,
+        draggable: true,
+        hitStrokeWidth: 16,
+        name: "poignee",
+      });
+      c.on("mouseenter", () => (this.stage.container().style.cursor = "move"));
+      c.on("mouseleave", () => this.curseur());
+      c.on("dragmove", () => {
+        const q = this.versImage(c.position());
+        p.regler(arrondi(q.x), arrondi(q.y));
+        const n = this.noeudDe(f.id);
+        if (!n) return;
+        if (f.t === "bulle") {
+          const t = n.getAttr("taille") as { w: number; h: number };
+          (n as Konva.Group).findOne<Konva.Arrow>(".fleche-bulle")?.points(this.pointsBulle(f, t.w, t.h, n.x(), n.y()));
+        } else if ("pts" in f) (n as Konva.Line).points([...f.pts]);
+        this.calque.batchDraw();
+      });
+      c.on("dragend", () => {
+        this.valider();
+        this.redessiner();
+      });
+      this.groupePoignees.add(c);
+    }
+  }
+
+  private supprimerChoisis() {
+    if (!this.choisis.size) return;
+    this.formes = this.formes.filter((f) => !this.choisis.has(f.id));
+    this.choisis.clear();
+    this.valider();
+    this.redessiner();
+  }
+
+  // --- Historique et brouillon -----------------------------------------------------------
+
+  private valider() {
+    const j = JSON.stringify(this.formes);
+    if (j !== this.historique[this.position]) {
+      this.historique = this.historique.slice(0, this.position + 1);
+      this.historique.push(j);
+      if (this.historique.length > 150) this.historique.shift();
+      this.position = this.historique.length - 1;
+      this.garderBrouillon(j);
+    }
+    this.majBoutons();
+  }
+
+  private garderBrouillon(j: string) {
+    if (!this.cle) return;
+    if (j === this.initial) effacerBrouillon(this.cle);
+    else ecrireBrouillon(this.cle, this.formes);
+  }
+
+  private allerA(position: number) {
+    this.annulerTrace();
+    if (position < 0 || position >= this.historique.length) return;
+    this.position = position;
+    this.formes = JSON.parse(this.historique[position]);
+    this.choisis.clear();
+    this.garderBrouillon(this.historique[position]);
+    this.redessiner();
+    this.majBoutons();
+  }
+
+  private annuler() {
+    // Texte en cours d'écriture : Ctrl+Z l'abandonne d'abord.
+    if (this.saisie) {
+      this.terminerSaisie();
+      return;
+    }
+    this.allerA(this.position - 1);
+  }
+
+  private retablir() {
+    this.terminerSaisie();
+    this.allerA(this.position + 1);
+  }
+
+  // --- Pointeur : dessin, sélection, zoom et déplacement ------------------------------------
+
+  private ecouter() {
+    const stage = this.stage;
+    stage.on("wheel", (e) => {
+      e.evt.preventDefault();
+      const p = stage.getPointerPosition();
+      if (!p) return;
+      // Pavé tactile à deux doigts : déplace ; molette ou pincement (Ctrl) : zoom.
+      const pave = !e.evt.ctrlKey && e.evt.deltaMode === 0 && Math.abs(e.evt.deltaY) < 40 && Math.abs(e.evt.deltaX) > 0;
+      if (pave) {
+        this.monde.position({ x: this.monde.x() - e.evt.deltaX, y: this.monde.y() - e.evt.deltaY });
+        this.apresZoom();
+        return;
+      }
+      this.zoomer(Math.exp(-e.evt.deltaY * (e.evt.ctrlKey ? 0.01 : 0.0015)), p);
+    });
+
+    stage.on("pointerdown", (e) => {
+      const evt = e.evt as PointerEvent;
+      this.pointeurs.set(evt.pointerId, { x: evt.clientX, y: evt.clientY });
+      // Deux doigts : zoom et déplacement ; le trait commencé est abandonné.
+      if (this.pointeurs.size === 2) {
+        this.annulerTrace();
+        this.selectionRect = null;
+        this.lasso.visible(false);
+        const [a, b] = [...this.pointeurs.values()];
+        const r = stage.container().getBoundingClientRect();
+        this.pincement = {
+          d: Math.hypot(a.x - b.x, a.y - b.y),
+          c: { x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top },
+          echelle: this.monde.scaleX(),
+          pos: this.monde.position(),
+        };
+        return;
+      }
+      if (this.pointeurs.size > 2) return;
+      const p = stage.getPointerPosition();
+      if (!p) return;
+      const cible = e.target;
+      if (cible.hasName("poignee") || cible.getParent() instanceof Konva.Transformer) return;
+      // Déplacer la vue : clic du milieu, ou Espace enfoncée.
+      if (evt.button === 1 || this.espace) {
+        evt.preventDefault();
+        this.glisse = { x: p.x, y: p.y, pos: this.monde.position() };
+        return;
+      }
+      if (this.saisie) {
+        const dedans = this.formeDe(cible)?.id === this.saisie.forme.id;
+        this.terminerSaisie();
+        if (dedans || this.outil === "texte" || this.outil === "bulle") return;
+      }
+      const q = this.versImage(p);
+      if (this.outil === "selection") {
+        const f = this.formeDe(cible);
+        if (f) {
+          if (evt.shiftKey) {
+            if (this.choisis.has(f.id)) this.choisis.delete(f.id);
+            else this.choisis.add(f.id);
+          } else if (!this.choisis.has(f.id)) {
+            this.choisis.clear();
+            this.choisis.add(f.id);
+          }
+          this.majSelection();
+          return;
+        }
+        if (!evt.shiftKey) this.choisis.clear();
+        this.majSelection();
+        // Dans le vide : au doigt, on déplace la vue ; à la souris, on choisit par un cadre.
+        if (evt.pointerType === "touch") this.glisse = { x: p.x, y: p.y, pos: this.monde.position() };
+        else {
+          this.selectionRect = q;
+          this.lasso.setAttrs({ x: q.x, y: q.y, width: 0, height: 0, visible: true });
+        }
+        return;
+      }
+      if (this.outil === "texte") {
+        const taille = TAILLES[this.niveau] * this.u;
+        const f: Texte = { id: nouvelId(), t: "texte", couleur: this.couleur, ep: EPAISSEURS[this.niveau] * this.u, x: q.x, y: q.y - taille * 0.6, texte: "", taille };
+        this.formes.push(f);
+        this.redessiner();
+        this.ouvrirSaisie(f);
+        return;
+      }
+      this.commencerTrace(q);
+    });
+
+    stage.on("pointermove", (e) => {
+      const evt = e.evt as PointerEvent;
+      if (this.pointeurs.has(evt.pointerId)) this.pointeurs.set(evt.pointerId, { x: evt.clientX, y: evt.clientY });
+      if (this.pincement && this.pointeurs.size >= 2) {
+        const [a, b] = [...this.pointeurs.values()];
+        const r = stage.container().getBoundingClientRect();
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        const c = { x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top };
+        const pz = this.pincement;
+        const s = Math.min(Math.max((pz.echelle * d) / (pz.d || 1), 0.02), 50);
+        const m = { x: (pz.c.x - pz.pos.x) / pz.echelle, y: (pz.c.y - pz.pos.y) / pz.echelle };
+        this.monde.scale({ x: s, y: s });
+        this.monde.position({ x: c.x - m.x * s, y: c.y - m.y * s });
+        this.apresZoom();
+        return;
+      }
+      const p = stage.getPointerPosition();
+      if (!p) return;
+      if (this.glisse) {
+        this.monde.position({ x: this.glisse.pos.x + p.x - this.glisse.x, y: this.glisse.pos.y + p.y - this.glisse.y });
+        this.apresZoom();
+        return;
+      }
+      const q = this.versImage(p);
+      if (this.selectionRect) {
+        const a = this.selectionRect;
+        this.lasso.setAttrs({ x: Math.min(a.x, q.x), y: Math.min(a.y, q.y), width: Math.abs(q.x - a.x), height: Math.abs(q.y - a.y) });
+        this.calque.batchDraw();
+        return;
+      }
+      if (this.enCours) this.poursuivreTrace(q, evt.shiftKey);
+    });
+
+    stage.on("pointerup pointercancel", (e) => this.relacher(e.evt as PointerEvent));
+    window.addEventListener("pointerup", this.relacheDehors);
+    window.addEventListener("keydown", this.clavier, true);
+    window.addEventListener("keyup", this.clavierHaut, true);
+  }
+
+  private relacher(evt: PointerEvent) {
+    this.pointeurs.delete(evt.pointerId);
+    if (this.pincement) {
+      if (this.pointeurs.size < 2) this.pincement = null;
+      return;
+    }
+    if (this.glisse) {
+      this.glisse = null;
+      return;
+    }
+    if (this.selectionRect) {
+      const boite = this.lasso.getClientRect();
+      this.lasso.visible(false);
+      this.selectionRect = null;
+      if (boite.width > 3 || boite.height > 3)
+        for (const n of this.groupeFormes.getChildren()) if (Konva.Util.haveIntersection(boite, n.getClientRect())) this.choisis.add(n.id());
+      this.majSelection();
+      return;
+    }
+    if (this.enCours) this.finirTrace();
+  }
+
+  /** Pointeur relâché hors de la scène (trait tiré jusqu'au bord) : le geste se termine. */
+  private relacheDehors = (e: PointerEvent) => {
+    if (this.stage.container().contains(e.target as Node)) return;
+    if (this.enCours || this.glisse || this.selectionRect || this.pincement) this.relacher(e);
+  };
+
+  private formeDe(n: Konva.Node | null): Forme | null {
+    let x: Konva.Node | null = n;
+    while (x && !x.hasName("forme")) x = x.getParent();
+    const id = x?.id();
+    return id ? (this.formes.find((f) => f.id === id) ?? null) : null;
+  }
+
+  private commencerTrace(q: { x: number; y: number }) {
+    const ep = EPAISSEURS[this.niveau] * this.u;
+    const base = { id: nouvelId(), couleur: this.couleur, ep };
+    let f: Forme;
+    if (this.outil === "crayon") f = { ...base, t: "crayon", pts: [arrondi(q.x), arrondi(q.y), arrondi(q.x) + 0.1, arrondi(q.y)] };
+    else if (this.outil === "fleche" || this.outil === "trait") f = { ...base, t: this.outil, pts: [q.x, q.y, q.x, q.y] };
+    else if (this.outil === "bulle") f = { ...base, t: "bulle", x: q.x, y: q.y, texte: "", taille: TAILLES[this.niveau] * this.u, px: q.x, py: q.y };
+    else f = { ...base, t: this.outil as "cadre" | "ellipse" | "nuage", x: q.x, y: q.y, l: 0, h: 0 };
+    const n = this.noeud(f);
+    n.listening(false);
+    if (f.t === "bulle") n.visible(false);
+    this.groupeFormes.add(n);
+    this.enCours = { forme: f, noeud: n, depart: q };
+    this.calque.batchDraw();
+  }
+
+  private poursuivreTrace(q: { x: number; y: number }, droit: boolean) {
+    const c = this.enCours!;
+    const f = c.forme;
+    const d = c.depart;
+    const s = this.monde.scaleX();
+    if (f.t === "crayon") {
+      const n = f.pts.length;
+      // Points espacés d'au moins 1,5 pixel à l'écran : trait lisse et léger.
+      if (Math.hypot(q.x - f.pts[n - 2], q.y - f.pts[n - 1]) * s < 1.5) return;
+      if (f.pts.length === 4 && f.pts[2] === arrondi(f.pts[0] + 0.1)) f.pts.splice(2, 2);
+      f.pts.push(arrondi(q.x), arrondi(q.y));
+      (c.noeud as Konva.Line).points(f.pts);
+    } else if (f.t === "fleche" || f.t === "trait") {
+      let x = q.x;
+      let y = q.y;
+      if (droit) {
+        // Maj : angle arrondi au multiple de 15° le plus proche.
+        const a = Math.round(Math.atan2(y - d.y, x - d.x) / (Math.PI / 12)) * (Math.PI / 12);
+        const r = Math.hypot(x - d.x, y - d.y);
+        x = d.x + Math.cos(a) * r;
+        y = d.y + Math.sin(a) * r;
+      }
+      f.pts = [arrondi(d.x), arrondi(d.y), arrondi(x), arrondi(y)];
+      (c.noeud as Konva.Line).points(f.pts);
+    } else if (f.t === "bulle") {
+      // Aperçu : la bulle suit le pointeur, la pointe reste au point de départ.
+      if (Math.hypot(q.x - d.x, q.y - d.y) * s > 6) {
+        f.x = q.x;
+        f.y = q.y;
+        const neuf = this.noeud({ ...f, texte: "…" });
+        neuf.listening(false);
+        c.noeud.destroy();
+        this.groupeFormes.add(neuf);
+        c.noeud = neuf;
+      }
+    } else if (f.t === "cadre" || f.t === "ellipse" || f.t === "nuage") {
+      let w = q.x - d.x;
+      let h = q.y - d.y;
+      if (droit) {
+        const m = Math.max(Math.abs(w), Math.abs(h));
+        w = Math.sign(w || 1) * m;
+        h = Math.sign(h || 1) * m;
+      }
+      f.x = Math.min(d.x, d.x + w);
+      f.y = Math.min(d.y, d.y + h);
+      f.l = Math.abs(w);
+      f.h = Math.abs(h);
+      if (f.t === "ellipse") c.noeud.setAttrs({ x: f.x + f.l / 2, y: f.y + f.h / 2, radiusX: f.l / 2, radiusY: f.h / 2 });
+      else c.noeud.setAttrs({ x: f.x, y: f.y, width: f.l, height: f.h });
+    }
+    this.calque.batchDraw();
+  }
+
+  private finirTrace() {
+    const c = this.enCours;
+    if (!c) return;
+    this.enCours = null;
+    c.noeud.destroy();
+    const f = c.forme;
+    const s = this.monde.scaleX();
+    if (f.t === "fleche" || f.t === "trait") {
+      if (Math.hypot(f.pts[2] - f.pts[0], f.pts[3] - f.pts[1]) * s < 4) {
+        this.calque.batchDraw();
+        return;
+      }
+    } else if (f.t === "cadre" || f.t === "ellipse" || f.t === "nuage") {
+      if (f.l * s < 4 && f.h * s < 4) {
+        // Simple toucher : forme de taille par défaut, centrée sur le point.
+        const t = 70 * this.u;
+        f.x -= t / 2;
+        f.y -= t / 2;
+        f.l = f.h = t;
+      }
+    } else if (f.t === "bulle") {
+      // La bulle se place du côté du glissement, sans couvrir la pointe ;
+      // simple toucher : en haut à droite du point désigné.
+      const glisse = Math.hypot(f.x - f.px, f.y - f.py) * s > 6;
+      const mesure = this.mesureBulle({ ...f, texte: "Texte…" });
+      const w = mesure.width();
+      const h = mesure.height();
+      if (glisse) {
+        f.x = f.x >= f.px ? f.x : f.x - w;
+        f.y = f.y >= f.py ? f.y : f.y - h;
+      } else {
+        f.x = f.px + 40 * this.u;
+        f.y = f.py - 40 * this.u - h;
+      }
+    }
+    this.formes.push(f);
+    if (f.t === "bulle") {
+      this.redessiner();
+      this.ouvrirSaisie(f);
+      return;
+    }
+    this.valider();
+    this.redessiner();
+  }
+
+  private annulerTrace() {
+    if (!this.enCours) return;
+    this.enCours.noeud.destroy();
+    this.enCours = null;
+    this.calque.batchDraw();
+  }
+
+  // --- Saisie des textes (texte libre et bulle) -------------------------------------------
+
+  private ouvrirSaisie(f: Texte | Bulle) {
+    this.terminerSaisie();
+    const zone = element("textarea", "annoter-saisie");
+    zone.value = f.texte;
+    zone.placeholder = "Écrivez…";
+    zone.setAttribute("aria-label", "Texte de l'annotation");
+    this.zone.append(zone);
+    this.saisie = { forme: f, zone };
+    this.choisis.clear();
+    this.choisis.add(f.id);
+    this.remplacer(f);
+    this.placerSaisie();
+    this.majBoutons();
+    zone.addEventListener("input", () => {
+      f.texte = zone.value;
+      this.remplacer(f);
+      this.placerSaisie();
+    });
+    // Le toucher qui ouvre la saisie peut reprendre le focus juste après : on le redonne.
+    const debut = Date.now();
+    zone.addEventListener("blur", () =>
+      window.setTimeout(() => {
+        if (this.saisie?.zone !== zone) return;
+        if (Date.now() - debut < 400) zone.focus();
+        else this.terminerSaisie();
+      }, 0),
+    );
+    zone.focus();
+    zone.setSelectionRange(zone.value.length, zone.value.length);
+  }
+
+  /** Cadre de saisie posé exactement sur le texte (même police, au zoom de la vue). */
+  private placerSaisie() {
+    const s = this.saisie;
+    if (!s) return;
+    const f = s.forme;
+    const n = this.noeudDe(f.id);
+    if (!n) return;
+    const e = this.monde.scaleX();
+    const o = this.monde.position();
+    const z = s.zone;
+    const marge = f.t === "bulle" ? f.taille * 0.5 : 0;
+    const t = f.t === "bulle" ? (n.getAttr("taille") as { w: number; h: number }) : { w: (n as Konva.Text).width(), h: (n as Konva.Text).height() };
+    z.style.left = `${o.x + (f.x + marge) * e}px`;
+    z.style.top = `${o.y + (f.y + marge) * e}px`;
+    z.style.width = `${Math.max(f.taille * 5, t.w - marge * 2 + f.taille) * e}px`;
+    z.style.height = `${Math.max(f.taille * 1.3, t.h - marge * 2) * e}px`;
+    z.style.fontSize = `${f.taille * e}px`;
+    z.style.lineHeight = f.t === "bulle" ? "1.2" : "1.18";
+    z.style.fontWeight = f.t === "bulle" ? "600" : "700";
+    z.style.color = f.t === "bulle" ? "#1b232d" : f.couleur;
+    z.classList.toggle("halo", f.t === "texte");
+  }
+
+  private terminerSaisie() {
+    const s = this.saisie;
+    if (!s) return;
+    this.saisie = null;
+    s.zone.remove();
+    const f = s.forme;
+    f.texte = f.texte.replace(/\s+$/, "");
+    if (!f.texte.trim()) this.formes = this.formes.filter((x) => x.id !== f.id);
+    this.valider();
+    this.redessiner();
+  }
+
+  // --- Clavier ----------------------------------------------------------------------------
+
+  private clavier = (e: KeyboardEvent) => {
+    // Le clavier reste à l'éditeur : pas de raccourcis de la maquette en dessous.
+    e.stopImmediatePropagation();
+    if (this.saisie) {
+      // Texte en cours : Entrée valide, Maj+Entrée va à la ligne, Échap termine ; le reste s'écrit.
+      if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        this.terminerSaisie();
+      } else if (e.target !== this.saisie.zone) this.saisie.zone.focus();
+      return;
+    }
+    const ctrl = e.ctrlKey || e.metaKey;
+    const t = e.key.toLowerCase();
+    if (ctrl && t === "z") {
+      e.preventDefault();
+      if (e.shiftKey) this.retablir();
+      else this.annuler();
+    } else if (ctrl && t === "y") {
+      e.preventDefault();
+      this.retablir();
+    } else if (ctrl && e.key === "Enter") {
+      e.preventDefault();
+      this.enregistrer();
+    } else if (ctrl && t === "a") {
+      e.preventDefault();
+      if (this.outil !== "selection") this.choisirOutil("selection");
+      for (const f of this.formes) this.choisis.add(f.id);
+      this.majSelection();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      if (this.enCours) this.annulerTrace();
+      else if (this.outil !== "selection") this.choisirOutil("selection");
+      else if (this.choisis.size) {
+        this.choisis.clear();
+        this.majSelection();
+      }
+    } else if ((e.key === "Delete" || e.key === "Backspace") && this.choisis.size) {
+      e.preventDefault();
+      this.supprimerChoisis();
+    } else if (e.key === " ") {
+      e.preventDefault();
+      if (!this.espace) {
+        this.espace = true;
+        this.curseur();
+      }
+    } else if (e.key === "Enter" && this.choisis.size === 1) {
+      const f = this.formesChoisies()[0];
+      if (f.t === "texte" || f.t === "bulle") {
+        e.preventDefault();
+        this.ouvrirSaisie(f);
+      }
+    } else if (!ctrl && !e.altKey) {
+      const raccourci = OUTILS.find((d) => d.touche.length === 1 && d.touche.toLowerCase() === t);
+      if (raccourci) this.choisirOutil(raccourci.o);
+      else if (t === "v") this.choisirOutil("selection");
+      else if (t === "f" || t === "0") this.ajuster();
+      else if (e.key === "+" || e.key === "=") this.zoomer(1.25, { x: this.stage.width() / 2, y: this.stage.height() / 2 });
+      else if (e.key === "-") this.zoomer(0.8, { x: this.stage.width() / 2, y: this.stage.height() / 2 });
+    }
+  };
+
+  private clavierHaut = (e: KeyboardEvent) => {
+    e.stopImmediatePropagation();
+    if (e.key === " ") {
+      this.espace = false;
+      this.curseur();
+    }
+  };
+
+  // --- Fin ----------------------------------------------------------------------------------
+
+  private fermer() {
+    this.terminerSaisie();
+    this.annulerTrace();
+    if (this.cle && JSON.stringify(this.formes) !== this.initial) {
+      ecrireBrouillon(this.cle, this.formes);
+      alerte("Annotation gardée en brouillon : rouvrez « Annoter » pour la reprendre et l'enregistrer.", 4500);
+    }
+    this.detruire();
+    this.terminer(null);
+  }
+
+  private enregistrer() {
+    this.terminerSaisie();
+    this.annulerTrace();
+    this.choisis.clear();
+    this.transformateur.nodes([]);
+    this.groupePoignees.destroyChildren();
+    this.lasso.visible(false);
+    // Rendu à la taille réelle de l'image, sans poignées ni cadre de sélection.
+    const pos = this.monde.position();
+    const ech = this.monde.scale();
+    this.monde.position({ x: 0, y: 0 });
+    this.monde.scale({ x: 1, y: 1 });
+    let toile: HTMLCanvasElement;
+    try {
+      toile = this.monde.toCanvas({ x: 0, y: 0, width: this.l, height: this.h, pixelRatio: 1 });
+    } finally {
+      this.monde.position(pos);
+      this.monde.scale(ech);
+    }
+    if (this.cle) effacerBrouillon(this.cle);
+    const formes = JSON.parse(JSON.stringify(this.formes)) as Forme[];
+    this.detruire();
+    this.terminer({ image: toile, annotations: formes.length ? { v: 2, l: this.l, h: this.h, formes } : null });
+  }
+
+  private detruire() {
+    if (this.fini) return;
+    this.fini = true;
+    window.removeEventListener("keydown", this.clavier, true);
+    window.removeEventListener("keyup", this.clavierHaut, true);
+    window.removeEventListener("pointerup", this.relacheDehors);
+    this.observateur.disconnect();
+    this.stage.destroy();
+    this.ecran.remove();
+  }
 }

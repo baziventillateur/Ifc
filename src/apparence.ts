@@ -171,8 +171,9 @@ async function majContour() {
     contour.world = monde;
     contour.color = new THREE.Color(neon);
     contour.thickness = 2;
-    contour.fillColor = new THREE.Color("#f0ff3d");
-    contour.fillOpacity = 0.12;
+    // Les éléments sont déjà teintés en orange : pas de voile en plus.
+    contour.fillColor = new THREE.Color("#ff8a1f");
+    contour.fillOpacity = 0;
     contour.enabled = true;
   }
   const carte: Record<string, Set<number>> = {};
@@ -185,6 +186,13 @@ export const selectionModifiee = new Signal();
 export const masquesModifies = new Signal();
 
 const FANTOME = 0.18;
+/** Teinte des éléments sélectionnés (orange NexBim). */
+const STYLE_SELECTION = {
+  color: new THREE.Color("#ff8a1f"),
+  opacity: 1,
+  transparent: false,
+  renderedFaces: 0,
+} as MaterialDefinition;
 
 function focusActif() {
   return couches.some((c) => c.focus && [...c.ids.values()].some((s) => s.size > 0));
@@ -329,6 +337,8 @@ async function appliquerModele(m: Maquette) {
     const ids = c.ids.get(m.id);
     if (ids && ids.size) await modele.highlight([...ids], c.style);
   }
+  const choisis = selection.get(m.id);
+  if (choisis?.size) await modele.highlight([...choisis], STYLE_SELECTION);
 }
 
 /** Réapplique toute l'apparence (après un changement de couleur, de couche…). */
@@ -412,9 +422,37 @@ export function definirSelection(nouvelle: Ids) {
     for (const [mid, ids] of nouvelle) if (ids.size && maquettes.has(mid)) selection.set(mid, new Set(ids));
     if (change.size === 0) return;
     selectionModifiee.emit();
+    await teinterSelection(change);
     await majContour();
     await rafraichir();
   });
+}
+
+/**
+ * Éléments sélectionnés en orange. Seuls ceux qui changent sont repeints : les nouveaux en
+ * orange, ceux qui quittent la sélection reprennent leur apparence (couleur, couche, maquette).
+ */
+async function teinterSelection(change: Ids) {
+  for (const [mid, ids] of change) {
+    const m = maquettes.get(mid);
+    if (!m) continue;
+    const choisis = selection.get(mid);
+    const entrants: number[] = [];
+    const parStyle = new Map<MaterialDefinition | undefined, number[]>();
+    for (const id of ids) {
+      if (choisis?.has(id)) entrants.push(id);
+      else {
+        const st = styleDe(m, id);
+        if (!parStyle.has(st)) parStyle.set(st, []);
+        parStyle.get(st)!.push(id);
+      }
+    }
+    for (const [st, liste] of parStyle) {
+      if (st) await m.modele.highlight(liste, st);
+      else await m.modele.resetHighlight(liste);
+    }
+    if (entrants.length) await m.modele.highlight(entrants, STYLE_SELECTION);
+  }
 }
 
 export function selectionner(nouvelle: { modele: string; id: number } | null) {

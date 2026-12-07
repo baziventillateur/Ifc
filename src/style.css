@@ -4287,10 +4287,9 @@ button.capture-statut.grand {
   color: var(--danger);
 }
 
-/* Éditeur d'annotation : plein écran, dessin au doigt. */
-/* --- Éditeur d'annotation (Filerobot Image Editor, chargé à la demande) ------------- */
+/* --- Éditeur d'annotation (Konva, chargé à la demande) : plein écran, compact -------- */
 
-.annoter-fie {
+.annoter {
   position: fixed;
   inset: 0;
   z-index: 95;
@@ -4298,23 +4297,264 @@ button.capture-statut.grand {
   flex-direction: column;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--panneau-plein);
+  color: var(--texte);
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.annoter-fie-zone {
+.annoter-haut {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--voile-2);
+}
+
+.annoter-titre {
+  font-size: 13px;
+  margin: 0 4px;
+}
+
+.annoter-espace {
+  flex: 1;
+}
+
+.annoter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--voile-2);
+  border-radius: 8px;
+  background: var(--voile-1);
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.annoter-btn.icone {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+}
+
+.annoter-btn.principal {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1b1206;
+  font-weight: 700;
+}
+
+.annoter-btn:disabled,
+.annoter-outil:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.annoter-bandeau {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--accent-fond);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.annoter-bandeau[hidden] {
+  display: none;
+}
+
+.annoter-lien {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.annoter-corps {
   flex: 1;
   min-height: 0;
+  display: flex;
 }
 
-.annoter-fie-attente {
-  margin: auto;
-  color: var(--doux);
+.annoter-outils {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 5px;
+  border-right: 1px solid var(--voile-2);
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
-/* Un seul onglet (Annoter) et pas d'insertion d'image : leurs commandes sont inutiles. */
-.annoter-fie .FIE_tabs,
-.annoter-fie .FIE_tabs_toggle_btn,
-.annoter-fie .FIE_image-tool-button {
-  display: none !important;
+.annoter-outil {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.annoter-outil:hover:not(:disabled) {
+  background: var(--voile-1);
+}
+
+.annoter-outil.actif {
+  background: var(--accent-fond);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.annoter-outil.danger:not(:disabled) {
+  color: var(--danger);
+}
+
+.annoter-separateur {
+  flex: none;
+  width: 22px;
+  height: 1px;
+  margin: 3px 0;
+  background: var(--voile-2);
+}
+
+.annoter-couleur {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid var(--panneau-plein);
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 0 1px var(--voile-3);
+  cursor: pointer;
+}
+
+.annoter-couleur.actif {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.annoter-epaisseur {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 22px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.annoter-epaisseur i {
+  display: block;
+  width: 18px;
+  height: var(--e);
+  border-radius: 99px;
+  background: currentColor;
+}
+
+.annoter-epaisseur.actif {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.annoter-zone {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background: #14181d;
+  touch-action: none;
+}
+
+.annoter-scene {
+  position: absolute;
+  inset: 0;
+}
+
+.annoter-aide {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 16px);
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(15, 18, 22, 0.78);
+  color: #e8edf2;
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+  pointer-events: none;
+}
+
+.annoter-saisie {
+  position: absolute;
+  z-index: 2;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 1px dashed #ff8a1f;
+  outline-offset: 3px;
+  background: transparent;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.annoter-saisie.halo {
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff;
+}
+
+@media (max-width: 700px) {
+  .annoter-corps {
+    flex-direction: column-reverse;
+  }
+
+  .annoter-outils {
+    flex-direction: row;
+    border-right: 0;
+    border-top: 1px solid var(--voile-2);
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 5px 6px;
+  }
+
+  .annoter-separateur {
+    width: 1px;
+    height: 22px;
+    margin: 0 3px;
+  }
+
+  .annoter-btn span,
+  .annoter-titre {
+    display: none;
+  }
+
+  .annoter-aide {
+    font-size: 10px;
+  }
 }
 
 /* --- Plein écran : barres du haut masquées, « NexBim ▾ » discret pour les rouvrir ---- */

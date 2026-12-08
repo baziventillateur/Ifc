@@ -15,6 +15,7 @@
     "@thatopen/components": "3.6.0",
     "@thatopen/components-front": "3.6.1",
     "@thatopen/fragments": "3.6.1",
+    "jspdf": "^4.2.1",
     "jszip": "3.10.1",
     "konva": "9.3.6",
     "photoswipe": "^5.4.4",

@@ -20,7 +20,13 @@ export type Clash = {
   penetration: number;
   niveau: string;
   statut: Statut;
+  /** Remarque de l'équipe sur ce clash (reprise dans le rapport PDF et le BCF). */
+  remarque: string;
+  /** Identité stable du clash : les GlobalId IFC des deux éléments, triés. */
+  cle: string;
 };
+
+export const cleClash = (ga: string, gb: string) => [ga, gb].sort().join("|");
 
 export type OptionsClash = { tolerance: number; exclure: boolean };
 
@@ -190,6 +196,8 @@ export async function detecterClashs(
           penetration,
           niveau: a.e.niveau !== SANS_NIVEAU ? a.e.niveau : b.e.niveau,
           statut: "nouveau",
+          remarque: "",
+          cle: cleClash(a.e.guid || `${ma.id}#${a.e.id}`, b.e.guid || `${mb.id}#${b.e.id}`),
         });
       }
       progression?.(

@@ -12,6 +12,8 @@ l'usage commercial ; les textes complets sont dans le dossier `licences/`.
 | [JSZip](https://github.com/Stuk/jszip) | Lecture et écriture des fichiers BCF | MIT (au choix avec GPLv3 ; utilisé ici sous MIT) |
 | [Konva](https://github.com/konvajs/konva) | Éditeur d'annotation des captures et des remarques : dessin, sélection, poignées (chargé à la demande) | MIT |
 | [PhotoSwipe](https://github.com/dimsemenov/PhotoSwipe) | Captures en plein écran : zoom au pincement, déplacement, glissement entre images (chargé à la demande) | MIT |
+| [jsPDF](https://github.com/parallax/jsPDF) | Rapport PDF des clashs (chargé à la demande) | MIT |
+| [DejaVu Sans](https://dejavu-fonts.github.io/) | Police du rapport PDF (accents, lettres grecques, symboles) | Licence DejaVu (libre) |
 
 ## Maquette d'exemple
 

@@ -7868,3 +7868,96 @@ div.pswp .pswp__button--maquette {
 div.pswp .pswp__counter {
   white-space: nowrap;
 }
+
+/* --- Clashs : filtres, cases à cocher, exports ------------------------------------ */
+
+.clash-filtres {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 4px 0;
+}
+
+.clash-etages {
+  max-height: 76px;
+  overflow-y: auto;
+}
+
+.clash-nb {
+  margin-left: 4px;
+  opacity: 0.6;
+  font-size: 10px;
+}
+
+.clash-plus > summary {
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.clash-plus-corps {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 4px 0 2px;
+}
+
+.clash-coches {
+  justify-content: space-between;
+}
+
+.clash-tout {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.clash-exports .puce:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.clash-rangee {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.clash-rangee > input,
+.clash-tout > input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 0 0 2px;
+  accent-color: var(--accent);
+}
+
+.clash-rangee > .resultat {
+  min-width: 0;
+}
+
+.clash-groupe {
+  appearance: none;
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.clash-groupe-action {
+  color: var(--accent);
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+
+.clash-remarque {
+  resize: vertical;
+  min-height: 38px;
+  font-size: 12px;
+}

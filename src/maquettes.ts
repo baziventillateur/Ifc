@@ -321,7 +321,16 @@ document.addEventListener(
     if (!cible || calques.contains(cible)) return;
     // Une fenêtre ou un menu ouvert depuis la liste ne la replie pas.
     if (cible.closest(".dialogue, [role='dialog'], [role='menu'], .menu, .choix-angle, .porte")) return;
-    replierCalques(true);
+    // Sur la vue 3D : tout de suite. Ailleurs (un outil placé sous la liste) : une fois le doigt
+    // relevé, sinon le panneau remonte sous le doigt et le clic en cours est perdu.
+    if (cible instanceof HTMLCanvasElement) return replierCalques(true);
+    const apres = () => {
+      window.removeEventListener("pointerup", apres, true);
+      window.removeEventListener("pointercancel", apres, true);
+      setTimeout(() => !epingle && replierCalques(true), 0);
+    };
+    window.addEventListener("pointerup", apres, true);
+    window.addEventListener("pointercancel", apres, true);
   },
   true,
 );

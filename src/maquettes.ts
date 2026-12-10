@@ -190,7 +190,23 @@ function dessinerCalques() {
         valeur.textContent = `${curseur.value} %`;
         void appliquerApparence([m.id]);
       });
-      rang.append(curseur, valeur);
+      rang.append(
+        curseur,
+        valeur,
+        boutonIcone(
+          "traverser",
+          () => {
+            enregistrer(m.traversable ? `« ${m.id} » cliquable` : `« ${m.id} » traversée par les clics`, () => {
+              m.traversable = !m.traversable;
+            });
+            dessinerCalques();
+          },
+          m.traversable
+            ? `Les clics traversent « ${m.id} » : on touche ce qui est derrière. Toucher pour la rendre cliquable.`
+            : `« ${m.id} » est cliquable. Toucher pour que les clics la traversent et atteignent ce qui est derrière.`,
+          "icone" + (m.traversable ? " allume" : ""),
+        ),
+      );
     }
     if (liste.length > 1) {
       rang.append(

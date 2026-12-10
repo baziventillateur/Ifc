@@ -11,6 +11,8 @@ export type Maquette = {
   hexOrigine: string;
   lot: string;
   transparente: boolean;
+  /** Transparente ET traversée par les clics : on touche ce qui est derrière. Sinon elle reste cliquable. */
+  traversable: boolean;
   /** Opacité quand la maquette est transparente (0,05 à 1). */
   opacite: number;
   exemple: boolean;
@@ -160,6 +162,7 @@ fragments.list.onItemSet.add(({ key, value: modele }) => {
     hexOrigine: origine,
     lot,
     transparente: false,
+    traversable: false,
     opacite: 0.2,
     exemple: exempleEnCours,
   });

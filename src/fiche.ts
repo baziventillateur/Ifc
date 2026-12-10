@@ -42,14 +42,14 @@ function ndc(e: { clientX: number; clientY: number }) {
 }
 
 /**
- * Lance un rayon sous le doigt. Les maquettes rendues transparentes sont
- * traversées, pour pouvoir toucher ce qui est derrière.
+ * Lance un rayon sous le doigt. Une maquette transparente reste cliquable, sauf si on l'a
+ * rendue « traversable » (bouton à côté de sa transparence) : on touche alors ce qui est derrière.
  */
 export async function viser(
   e: { clientX: number; clientY: number },
   accrochage?: FRAGS.SnappingClass[],
 ): Promise<Visee> {
-  const traversees = [...maquettes.values()].filter((m) => m.transparente && m.modele.object.visible);
+  const traversees = [...maquettes.values()].filter((m) => m.transparente && m.traversable && m.modele.object.visible);
   for (const m of traversees) m.modele.object.visible = false;
   try {
     const position = ndc(e);

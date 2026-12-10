@@ -503,7 +503,7 @@ function idsAvecGeometrie(m: Maquette) {
 // --- Historique : couleurs, masquage et isolement s'annulent avec Ctrl+Z ---------------
 
 /** Affichage d'une maquette entière : visible, transparente, opacité. */
-type VueMaquette = [string, boolean, boolean, number];
+type VueMaquette = [id: string, visible: boolean, transparente: boolean, opacite: number, traversable?: boolean];
 export type Instantane = {
   perso: string;
   masques: [string, number[]][];
@@ -521,7 +521,7 @@ function instantane(): Instantane {
     masques: copieIds(masquesManuels),
     isolement: isolement ? copieIds(isolement) : null,
     couleurs: etatCouleurs(),
-    vues: [...maquettes.values()].map((m) => [m.id, m.modele.object.visible, m.transparente, m.opacite]),
+    vues: [...maquettes.values()].map((m) => [m.id, m.modele.object.visible, m.transparente, m.opacite, m.traversable]),
   };
 }
 
@@ -534,11 +534,12 @@ async function restaurer(etat: Instantane) {
   for (const [mid, liste] of etat.masques) masquesManuels.set(mid, new Set(liste));
   isolement = etat.isolement ? new Map(etat.isolement.map(([k, l]) => [k, new Set(l)])) : null;
   appliquerEtatCouleurs(etat.couleurs);
-  for (const [mid, visible, transparente, opacite] of etat.vues) {
+  for (const [mid, visible, transparente, opacite, traversable] of etat.vues) {
     const m = maquettes.get(mid);
     if (!m) continue;
     m.modele.object.visible = visible;
     m.transparente = transparente;
+    m.traversable = !!traversable;
     m.opacite = opacite;
   }
   sauverPerso();
@@ -611,7 +612,7 @@ export function restaurerAffichage(e: Instantane) {
     masques: e.masques.filter(connue),
     isolement: isolement && (isolement.length || !e.isolement?.length) ? isolement : null,
     couleurs: e.couleurs ?? etatCouleurs(),
-    vues: [...maquettes.values()].map((m) => e.vues.find((v) => v[0] === m.id) ?? [m.id, m.modele.object.visible, m.transparente, m.opacite]),
+    vues: [...maquettes.values()].map((m) => e.vues.find((v) => v[0] === m.id) ?? [m.id, m.modele.object.visible, m.transparente, m.opacite, m.traversable]),
   };
   return avecHistorique("vue enregistrée", () => restaurer(complet), undefined);
 }

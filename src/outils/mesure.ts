@@ -17,7 +17,7 @@ import * as FRAGS from "@thatopen/fragments";
 import * as OBC from "@thatopen/components";
 import { alerte, bouton, boutonIcone, composants, cree, el, lanceur, monde, nombre } from "../noyau";
 import { definirModeClic } from "../fiche";
-import { enregistrerOutil, marquerOutil } from "./panneau";
+import { enregistrerOutil, marquerOutil, ouvrirOutil } from "./panneau";
 import { enregistrerDessin, enregistrerEtat } from "../etat-vue";
 import { interrupteur, note } from "./ui";
 
@@ -1062,6 +1062,12 @@ window.addEventListener(
     else if (e.key === "Escape" && (premier || polygone.length || chaine.length)) {
       e.stopImmediatePropagation();
       oublierSaisie();
+    } else if (e.key === "Escape") {
+      // Rien en cours de saisie : Échap quitte la mesure et revient à la sélection.
+      const c = e.target as HTMLElement | null;
+      if (c?.closest("input, textarea, select, [contenteditable]") || [...document.querySelectorAll(".dialogue, [role='dialog'], .pswp, .annoter")].some((d) => d.getClientRects().length)) return;
+      e.stopImmediatePropagation();
+      ouvrirOutil("selection");
     }
   },
   true,

@@ -65,6 +65,13 @@ export function selecteur(options: { valeur: string; libelle: string }[], valeur
   return s;
 }
 
+// Nom du champ affiché au-dessus du champ : il reste visible pendant la saisie.
+export function nomme(libelle: string, champ: HTMLElement) {
+  const bloc = cree("label", "porte-champ");
+  bloc.append(cree("span", "", libelle), champ);
+  return bloc;
+}
+
 export function note(texte: string) {
   return cree("p", "note", texte);
 }

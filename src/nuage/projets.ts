@@ -1293,6 +1293,7 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
     champ.maxLength = 60;
     champ.value = valeur;
     champ.placeholder = saisie.parent ? "Nom du sous-dossier (ex. Lot gros œuvre)" : "Nom du dossier (ex. Maquettes EXE)";
+    champ.setAttribute("aria-label", saisie.parent ? "Nom du sous-dossier" : "Nom du dossier");
     const fin = async (ok: boolean) => {
       vuePanneau.saisieDossier = null;
       if (ok && champ.value.trim() && champ.value.trim() !== valeur) await enregistrerDossier(champ.value, saisie);
@@ -2307,17 +2308,22 @@ function ecrireNotification(c: Compte | null, n: number) {
   corps.append(cree("p", "modale-aide", c ? "Sur tous ses appareils où les notifications sont activées." : `${n} personne${n > 1 ? "s" : ""} avec les notifications activées.`));
   const f = cree("form", "modale-form admin-notif-form");
   const titre = cree("input");
-  titre.placeholder = "Titre (ex. Nouvelle version de NexBim)";
+  titre.placeholder = "ex. Nouvelle version de NexBim";
   titre.maxLength = 80;
   titre.required = true;
   const texte = cree("textarea");
-  texte.placeholder = "Message (facultatif)";
+  texte.placeholder = "";
   texte.maxLength = 240;
   texte.rows = 3;
   const ok = cree("button", "btn principal", "Envoyer");
   ok.type = "submit";
   const retour = cree("p", "modale-retour");
-  f.append(titre, texte, ok, retour);
+  const nomChamp = (libelle: string, champ: HTMLElement) => {
+    const bloc = cree("label", "porte-champ");
+    bloc.append(cree("span", "", libelle), champ);
+    return bloc;
+  };
+  f.append(nomChamp("Titre", titre), nomChamp("Message (facultatif)", texte), ok, retour);
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     ok.disabled = true;

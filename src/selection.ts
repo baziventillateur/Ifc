@@ -246,7 +246,7 @@ enregistrerOutil("selection", "Sélection", "Sélection multiple et éléments m
   async function listerMasques(mien: number) {
     const masques: Ids = masquesIds();
     if (masques.size === 0) {
-      liste.replaceChildren(note("Aucun."));
+      liste.replaceChildren(note("Aucun élément masqué."));
       return;
     }
     const index = await indexDeTout([...maquettes.values()].filter((m) => masques.has(m.id)));

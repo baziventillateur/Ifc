@@ -5,7 +5,7 @@
 import { completerTir } from "../deplacements";
 import { jouerBruitage } from "../sons";
 import * as THREE from "three";
-import { alerte, bouton, cree, el, lanceur, monde, nombre, rafraichir, versIfc } from "../noyau";
+import { alerte, bouton, cree, demanderConfirmation, el, lanceur, monde, nombre, rafraichir, versIfc } from "../noyau";
 import { definirModeClic } from "../fiche";
 import { changement, visibles } from "../registre";
 import { solsDesNiveaux } from "../niveaux";
@@ -399,7 +399,10 @@ enregistrerOutil("coupe", "Coupe", "Plans de coupe", (section) => {
   };
   majFace();
 
-  const toutRetirer = bouton("btn", "Retirer toutes les coupes", () => {
+  const toutRetirer = bouton("btn", "Retirer toutes les coupes", async () => {
+    // Une seule coupe se repose en un clic ; à partir de deux, on demande avant de tout retirer.
+    const actives = [etat.h.actif, etat.v.actif, face.actif].filter(Boolean).length;
+    if (actives > 1 && !(await demanderConfirmation("Retirer toutes les coupes ?", `Les ${actives} coupes seront retirées de la vue.`, "Tout retirer", true))) return;
     h.input.checked = false;
     v.input.checked = false;
     retirerCoupes();

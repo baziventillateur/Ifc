@@ -471,7 +471,7 @@ enregistrerOutil("assistant", "IA", "Assistant IA", (section) => {
       enCours.remove();
       // On retire l'échange inachevé pour garder un historique valide.
       messages.length = debut;
-      bulle("erreur", (e as Error).message || "Erreur de connexion.");
+      bulle("erreur", (e as Error).message || "Connexion à l'assistant impossible. Vérifiez votre réseau, puis reposez la question.");
     } finally {
       occupe = false;
       majEtat();

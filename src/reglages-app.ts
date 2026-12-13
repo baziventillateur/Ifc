@@ -199,7 +199,7 @@ export function blocReglagesPas() {
       { cle: "pas", valeur: { style: sons.pas, volume: sons.volume_pas }, maj_le },
     ]);
     enregistrer.disabled = false;
-    etat.textContent = error ? "Échec de l'enregistrement." : "Enregistré : tout le monde l'entendra à sa prochaine ouverture.";
+    etat.textContent = error ? "Non enregistré : vérifiez la connexion, puis réessayez." : "Enregistré : tout le monde l'entendra à sa prochaine ouverture.";
   });
   const credits = cree("a", "admin-reglage-etat", "Crédits des sons");
   credits.href = "./sons/LISEZMOI.txt";

@@ -239,8 +239,8 @@ function listePersonnes(gens: Personne[], aJour: boolean) {
             : code === "A_JOUR"
               ? "Déjà à jour"
               : code === "ENVOI"
-                ? "Envoi impossible"
-                : "Erreur";
+                ? "E-mail non parti : réessayez"
+                : "Échec : réessayez";
         if (code && code !== "TROP_TOT" && code !== "A_JOUR") prevenir.disabled = false;
       }, "Envoyer un e-mail : une nouvelle version est disponible");
       if (recent) prevenir.disabled = true;

@@ -22,7 +22,7 @@ import { boiteDe, definirCouche, retirerCouche, STYLES, type Ids } from "../appa
 import { demandeRemarque, type DemandeRemarque } from "../evenements";
 import { effacer, ecrire, lireTout } from "../stockage";
 import { enregistrerOutil, marquerOutil, ouvrirOutil } from "./panneau";
-import { note, puces } from "./ui";
+import { nomme, note, puces } from "./ui";
 import { dessinerSurImage, etatActuel, restaurerEtat, type EtatVue } from "../etat-vue";
 import type { Annotations } from "../annoter";
 
@@ -350,7 +350,7 @@ enregistrerOutil("remarques", "Remarques", "Remarques (BCF)", (section) => {
     let type: Type = d.type ?? "Remarque";
     const titre = cree("input", "champ");
     titre.required = true;
-    titre.placeholder = "Titre";
+    titre.placeholder = "ex. Réservation manquante";
     titre.value = d.titre ?? "";
     const desc = cree("textarea", "champ");
     desc.rows = 3;
@@ -388,7 +388,7 @@ enregistrerOutil("remarques", "Remarques", "Remarques (BCF)", (section) => {
         dessinerFormulaire();
       }),
     );
-    formulaire.replaceChildren(titre, desc, types.racine, apercu, actions);
+    formulaire.replaceChildren(nomme("Titre", titre), nomme("Description (facultatif)", desc), types.racine, apercu, actions);
     formulaire.onsubmit = async (e) => {
       e.preventDefault();
       if (!enCours || !titre.value.trim()) return;
@@ -431,7 +431,7 @@ enregistrerOutil("remarques", "Remarques", "Remarques (BCF)", (section) => {
     marquerOutil("remarques", ouvertes ? String(ouvertes) : false);
     const l = toutes.filter((r) => filtre === "toutes" || r.statut === "Ouverte");
     if (!l.length) {
-      liste.replaceChildren(note(filtre === "ouvertes" && toutes.length ? "Aucune remarque ouverte." : "Aucune remarque pour l'instant."));
+      liste.replaceChildren(note(filtre === "ouvertes" && toutes.length ? "Aucune remarque ouverte." : "Aucune remarque pour l'instant. Touchez un élément, puis « + Remarque » dans sa fiche."));
       return;
     }
     liste.replaceChildren(

@@ -15,7 +15,7 @@ import { jouerBruitage } from "../sons";
 import * as THREE from "three";
 import * as FRAGS from "@thatopen/fragments";
 import * as OBC from "@thatopen/components";
-import { alerte, bouton, boutonIcone, composants, cree, el, lanceur, monde, nombre } from "../noyau";
+import { alerte, bouton, boutonIcone, composants, cree, demanderConfirmation, el, lanceur, monde, nombre } from "../noyau";
 import { definirModeClic } from "../fiche";
 import { enregistrerOutil, marquerOutil, ouvrirOutil } from "./panneau";
 import { enregistrerDessin, enregistrerEtat } from "../etat-vue";
@@ -1422,7 +1422,9 @@ enregistrerOutil("mesure", "Mesure", "Mesurer", (section) => {
     aide,
     actions,
     liste,
-    bouton("btn", "Effacer les mesures", () => {
+    bouton("btn", "Effacer les mesures", async () => {
+      // Une seule mesure se refait vite ; au-delà, on demande avant de tout effacer.
+      if (mesures.length > 1 && !(await demanderConfirmation("Effacer toutes les mesures ?", `Les ${mesures.length} mesures seront retirées de la vue.`, "Tout effacer", true))) return;
       oublierSaisie();
       for (const m of [...mesures]) supprimer(m);
     }),

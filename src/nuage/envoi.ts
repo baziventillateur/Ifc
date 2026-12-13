@@ -38,7 +38,7 @@ function envoiParMorceaux(chemin: string, f: Blob, jeton: string, progression: (
       onError: (e) => {
         const reponse = (e as tus.DetailedError).originalResponse;
         echec({
-          message: `${reponse?.getBody() || e.message || "Échec de l'envoi"}`,
+          message: `${reponse?.getBody() || e.message || "Envoi interrompu : vérifiez la connexion, puis relancez l'envoi."}`,
           statut: reponse?.getStatus(),
         } satisfies ErreurEnvoi);
       },

@@ -773,9 +773,11 @@ function dessinerDestination(corps: HTMLElement, n: number) {
   const choixSection = cree("select", "champ");
   const nouveauBloc = cree("input", "champ");
   nouveauBloc.placeholder = "Nom du nouveau bloc-notes";
+  nouveauBloc.setAttribute("aria-label", "Nom du nouveau bloc-notes");
   nouveauBloc.value = "NexBim";
   const nouvelleSection = cree("input", "champ");
   nouvelleSection.placeholder = "Nom de la nouvelle section";
+  nouvelleSection.setAttribute("aria-label", "Nom de la nouvelle section");
   nouvelleSection.value = projetNom;
   const option = (v: string, t: string) => {
     const o = cree("option", "", t);
@@ -1287,7 +1289,7 @@ function dessinerDetail(c: Capture, focus?: "message") {
     if (await enregistrer(c, { message: texte })) etatMessage.textContent = "✓ Enregistré";
     else {
       c.message = avant;
-      etatMessage.textContent = "Échec de l'enregistrement";
+      etatMessage.textContent = "Non enregistré : vérifiez la connexion, puis modifiez à nouveau le message.";
     }
   };
   message.addEventListener("input", () => {

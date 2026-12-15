@@ -99,8 +99,19 @@ canvas.addEventListener("pointerup", (e) => {
   // Bruitage dès le toucher, sans attendre la recherche de l'élément visé (qui peut prendre
   // un instant sur une grosse maquette) : le son colle au clic.
   jouerBruitage("selection");
+  impulsion(e);
   void toucher(e);
 });
+
+/** Retour visuel immédiat au point touché, le temps que l'élément visé soit trouvé. */
+function impulsion(e: PointerEvent) {
+  const rond = cree("span", "clic-impulsion");
+  rond.style.left = e.clientX + "px";
+  rond.style.top = e.clientY + "px";
+  document.body.append(rond);
+  rond.addEventListener("animationend", () => rond.remove());
+  setTimeout(() => rond.remove(), 600);
+}
 
 let multiple = false;
 /** Mode « sélection multiple » : chaque toucher ajoute ou retire un élément. */
@@ -135,10 +146,36 @@ let courant: { modele: string; id: number } | null = null;
 const btnFiche = el("fiche-fermer");
 const petitEcran = () => window.innerWidth < 820;
 let depliee = false;
+// Sur ordinateur : la fiche se replie sur son titre (bouton ▾) et le reste d'un élément à
+// l'autre, jusqu'à ce qu'on la déplie.
+const CLE_REPLIEE = "nexbim-fiche-repliee";
+let replieeBureau = false;
+try {
+  replieeBureau = localStorage.getItem(CLE_REPLIEE) === "1";
+} catch {
+  // Dépliée par défaut.
+}
+const btnReplier = cree("button", "fermer fiche-replier");
+btnReplier.type = "button";
+btnFiche.before(btnReplier);
+btnReplier.addEventListener("click", (e) => {
+  e.stopPropagation();
+  replieeBureau = !replieeBureau;
+  try {
+    localStorage.setItem(CLE_REPLIEE, replieeBureau ? "1" : "0");
+  } catch {
+    // Gardé pour la session.
+  }
+  majFiche();
+});
 
 function majFiche() {
-  const reduite = petitEcran() && !depliee;
+  const reduite = petitEcran() ? !depliee : replieeBureau;
   fiche.classList.toggle("reduite", reduite);
+  btnReplier.hidden = petitEcran();
+  btnReplier.textContent = replieeBureau ? "▾" : "▴";
+  btnReplier.title = replieeBureau ? "Déplier la fiche" : "Replier la fiche (elle reste repliée d'un élément à l'autre)";
+  btnReplier.setAttribute("aria-label", replieeBureau ? "Déplier la fiche" : "Replier la fiche");
   btnFiche.textContent = petitEcran() ? (depliee ? "▾" : "▴") : "✕";
   btnFiche.setAttribute("aria-label", petitEcran() ? (depliee ? "Replier la fiche" : "Déplier la fiche") : "Fermer la fiche");
 }
@@ -208,13 +245,21 @@ export async function montrerElement(idModele: string, idLocal: number, centrer 
   if (!m) return;
   courant = { modele: idModele, id: idLocal };
   if (son) jouerBruitage("selection");
-  await selectionner(courant);
+  // La teinte orange part en premier ; la lecture des propriétés est lancée juste après,
+  // sans attendre que la sélection soit affichée : la fiche arrive plus tôt.
+  const teinte = selectionner(courant);
+  const lecture = new Promise((r) => setTimeout(r, 0)).then(
+    () =>
+      m.modele.getItemsData([idLocal], {
+        ...AVEC_PROPRIETES,
+        relations: { ...AVEC_PROPRIETES.relations, ContainedInStructure: { attributes: true, relations: false } },
+      }) as Promise<Donnees[]>,
+  );
+  lecture.catch(() => undefined);
+  await teinte;
   selectionChangee.emit(courant);
 
-  const [donnees] = (await m.modele.getItemsData([idLocal], {
-    ...AVEC_PROPRIETES,
-    relations: { ...AVEC_PROPRIETES.relations, ContainedInStructure: { attributes: true, relations: false } },
-  })) as Donnees[];
+  const [donnees] = await lecture;
   if (!donnees || courant?.id !== idLocal || courant.modele !== idModele) return;
 
   const categorie = String(valeur(donnees._category) ?? "");

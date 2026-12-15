@@ -8104,3 +8104,53 @@ div.pswp .pswp__counter {
 .capture-outil.epinglee {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
+
+/* Retour immédiat au clic dans la maquette, avant que l'élément visé soit teinté. */
+.clic-impulsion {
+  position: fixed;
+  z-index: 5;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border: 2px solid #ff8a1f;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: clic-impulsion 0.32s ease-out forwards;
+}
+
+@keyframes clic-impulsion {
+  from {
+    scale: 0.35;
+    opacity: 0.95;
+  }
+  to {
+    scale: 1.25;
+    opacity: 0;
+  }
+}
+
+/* Fiche repliée sur son titre (ordinateur) : elle ne prend plus la hauteur de l'écran. */
+.fiche-replier[hidden] {
+  display: none;
+}
+
+@media (min-width: 820px) {
+  .fiche.reduite {
+    bottom: auto;
+  }
+
+  .fiche.reduite .fiche-corps {
+    display: none;
+  }
+
+  .fiche.reduite .fiche-entete {
+    border-bottom: 0;
+  }
+
+  .fiche.reduite .fiche-nom {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 210px;
+  }
+}

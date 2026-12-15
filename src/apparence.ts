@@ -429,8 +429,12 @@ export function definirSelection(nouvelle: Ids) {
     if (change.size === 0) return;
     selectionModifiee.emit();
     await teinterSelection(change);
-    await majContour();
+    // L'orange d'abord, tout de suite ; les arêtes (géométrie à lire et à découper) suivent
+    // sans retenir ni l'affichage ni les actions suivantes.
     await rafraichir();
+    void majContour()
+      .then(() => rafraichir())
+      .catch((e) => console.warn("Contour de sélection", e));
   });
 }
 

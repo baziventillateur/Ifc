@@ -85,6 +85,10 @@ type Capture = {
   vignette?: "jpg" | "webp";
   /** Version de l'image, augmentée à chaque annotation (clé du cache de l'appareil). */
   image_v?: number;
+  /** Épinglée : détail de référence (coupe d'exécution…) à retrouver à tout moment. */
+  epingle?: boolean;
+  /** Emplacement de l'épingle dans la maquette (repère de la scène), si elle est placée. */
+  epingle_p?: number[] | null;
 };
 
 const IMAGE_MAX = 1600; // px, côté le plus long
@@ -394,6 +398,7 @@ function capturesFiltrees() {
   const debutJour = new Date(maintenant.getFullYear(), maintenant.getMonth(), maintenant.getDate()).getTime();
   return dansPortee().filter((c) => {
     if (filtre === "a_traiter" && c.statut !== "a_traiter") return false;
+    if (epingleesSeules && !c.epingle) return false;
     if (genreFiltre !== "tout" && c.genre !== genreFiltre) return false;
     if (portee === "partagees" && auteurFiltre === "moi" && !estDeMoi(c)) return false;
     if (portee === "partagees" && auteurFiltre.startsWith("a:") && (c.auteur ?? "nom:" + c.auteur_nom) !== auteurFiltre.slice(2)) return false;
@@ -405,6 +410,9 @@ function capturesFiltrees() {
     return true;
   });
 }
+
+/** Filtre « Épinglées » : seulement les détails de référence. */
+let epingleesSeules = false;
 
 function menuFiltre(libelle: string, valeur: string, options: [string, string][], changer: (v: string) => void) {
   const m = cree("select", "captures-filtre" + (valeur !== options[0][0] ? " actif" : ""));
@@ -562,19 +570,29 @@ function majGalerie(focus?: "message") {
         filtre = filtre === "a_traiter" ? "toutes" : "a_traiter";
         majGalerie();
       }),
+      bouton(
+        "visite-puce" + (epingleesSeules ? " actif" : ""),
+        `📌 Épinglées · ${dansPortee().filter((c) => c.epingle).length}`,
+        () => {
+          epingleesSeules = !epingleesSeules;
+          nbAffichees = PAGE;
+          majGalerie();
+        },
+        "Voir seulement les captures épinglées (coupes d'exécution, détails de référence)",
+      ),
       ...(dansPortee().length
         ? [bouton("visite-puce", "Sélectionner", () => ((choix = new Set()), majGalerie()), "Choisir des captures, par exemple pour les exporter vers PaceApp")]
         : []),
       bouton("fermer", "✕", fermerGalerie, "Fermer"),
     );
   }
-  const nbPhotos = captures.filter((c) => c.genre === "photo" && estDeMoi(c)).length;
+  const nbPhotos = captures.filter((c) => (c.genre === "photo" && estDeMoi(c)) || (c.epingle && c.epingle_p)).length;
   const options = cree("div", "captures-options");
   if (nbPhotos) {
     options.append(
       bouton(
         "visite-puce" + (iconesVisibles ? " actif" : ""),
-        iconesVisibles ? "📷 Icônes des photos affichées" : "📷 Icônes des photos masquées",
+        iconesVisibles ? "📷 📌 Photos et épingles affichées sur la maquette" : "📷 📌 Photos et épingles masquées sur la maquette",
         () => {
           iconesVisibles = !iconesVisibles;
           try {
@@ -583,9 +601,10 @@ function majGalerie(focus?: "message") {
             // Gardé pour la session.
           }
           majIcones();
+          majEpingles();
           majGalerie();
         },
-        "Afficher ou masquer les icônes des photos dans la maquette",
+        "Afficher ou masquer, dans la maquette, les icônes des photos et les épingles",
       ),
     );
   }
@@ -595,7 +614,7 @@ function majGalerie(focus?: "message") {
       cree(
         "p",
         "captures-vide",
-        portee === "partagees" && !autresCharges ? "Chargement des captures partagées…" : !dansPortee().length ? (portee === "moi" && captures.length ? "Vous n'avez pas encore pris de capture. Celles des autres sont dans « Partagées »." : "Aucune capture pour l'instant.") : filtre === "a_traiter" && periode === "tout" && auteurFiltre === "tous" && genreFiltre === "tout" ? "Tout est traité." : "Aucune capture avec ces filtres.",
+        portee === "partagees" && !autresCharges ? "Chargement des captures partagées…" : !dansPortee().length ? (portee === "moi" && captures.length ? "Vous n'avez pas encore pris de capture. Celles des autres sont dans « Partagées »." : "Aucune capture pour l'instant.") : filtre === "a_traiter" && periode === "tout" && auteurFiltre === "tous" && genreFiltre === "tout" ? "Tout est traité." : epingleesSeules && !dansPortee().some((c) => c.epingle) ? "Aucune capture épinglée. Touchez 📌 sur une capture pour la garder sous la main et la placer sur la maquette." : "Aucune capture avec ces filtres.",
       ),
     );
   }
@@ -618,6 +637,19 @@ function majGalerie(focus?: "message") {
       cree("span", "capture-carte-date", `${dateCourte(c.cree_le)}${c.auteur_nom ? " · " + c.auteur_nom : ""}`),
     );
     carte.append(img, info);
+    if (!choix && (c.epingle || modifiable(c))) {
+      // Épingle : un toucher épingle ou retire, sans ouvrir la capture.
+      const ep = cree("span", "capture-epingle" + (c.epingle ? " active" : ""), "📌");
+      ep.title = c.epingle ? "Épinglée : toucher pour retirer l'épingle" : "Épingler : garder sous la main et montrer sur la maquette";
+      if (modifiable(c)) {
+        ep.setAttribute("role", "button");
+        ep.addEventListener("click", (e) => {
+          e.stopPropagation();
+          void epingler(c, !c.epingle);
+        });
+      }
+      carte.append(ep);
+    }
     if (c.message) carte.append(cree("span", "capture-carte-message", c.message));
     carte.addEventListener("click", () => {
       if (choix) {
@@ -1334,8 +1366,19 @@ function dessinerDetail(c: Capture, focus?: "message") {
     }, "Télécharger l'image"),
   );
   if (mienne) outils.append(outil('<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>', "Supprimer", () => void supprimer(c), "Supprimer la capture", "danger"));
+  if (mienne) {
+    outils.prepend(
+      outil('<path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z"/><path d="M12 14v7"/>', c.epingle ? "Épinglée" : "Épingler", () => void epingler(c, !c.epingle), c.epingle ? "Retirer l'épingle" : "Épingler : détail à garder sous la main (coupe d'exécution…) et à montrer sur la maquette", c.epingle ? "accent epinglee" : ""),
+    );
+  }
   const acces = cree("div", "capture-acces");
   acces.append(cta, outils);
+  if (c.epingle) {
+    const lieu = cree("div", "capture-lieu");
+    lieu.append(cree("span", "", c.epingle_p ? "📌 Épingle placée sur la maquette" : "📌 Épinglée, pas encore placée sur la maquette"));
+    if (mienne) lieu.append(bouton("visite-puce", c.epingle_p ? "Déplacer" : "Placer sur la maquette", () => placerEpingle(c), "Toucher l'endroit de la maquette où montrer cette épingle"));
+    acces.append(lieu);
+  }
   if (!mienne) acces.append(cree("span", "capture-lecture", `Capture de ${c.auteur_nom || "une autre personne"} · consultation`));
 
   const infos = cree("div", "capture-infos");
@@ -1348,7 +1391,7 @@ function dessinerDetail(c: Capture, focus?: "message") {
   if (focus === "message") message.focus();
 }
 
-async function enregistrer(c: Capture, champs: Partial<Pick<Capture, "message" | "statut" | "annotations" | "image_v" | "vignette" | "largeur" | "hauteur">>) {
+async function enregistrer(c: Capture, champs: Partial<Pick<Capture, "message" | "statut" | "annotations" | "image_v" | "vignette" | "largeur" | "hauteur" | "epingle" | "epingle_p">>) {
   if (c.locale || !projet) return true;
   const { error } = await nuage
     .from("captures")
@@ -1471,7 +1514,7 @@ async function annoter(c: Capture) {
 
 // --- Chargement avec le projet -------------------------------------------------------------
 
-const COLONNES = "id, genre, auteur, auteur_nom, cree_le, message, statut, vue, largeur, hauteur, vignette, image_v";
+const COLONNES = "id, genre, auteur, auteur_nom, cree_le, message, statut, vue, largeur, hauteur, vignette, image_v, epingle, epingle_p";
 /** Captures des autres personnes : nombre (connu d'emblée) et liste (lue à la demande). */
 let nbAutres = 0;
 let autresCharges = true;
@@ -1507,16 +1550,152 @@ async function charger(id: string | null) {
   alleger.length = 0;
   if (id) {
     // Mes captures seulement ; celles des autres sont lues en ouvrant « Partagées ».
-    const [{ data, error }, { count }] = await Promise.all([
+    const [{ data, error }, { count }, epinglees] = await Promise.all([
       nuage.from("captures").select(COLONNES).eq("projet_id", id).eq("auteur", monId()).order("cree_le", { ascending: false }).limit(300),
       nuage.from("captures").select("id", { count: "exact", head: true }).eq("projet_id", id).neq("auteur", monId()),
+      // Les épingles des autres personnes du projet : des repères communs sur la maquette.
+      nuage.from("captures").select(COLONNES).eq("projet_id", id).eq("epingle", true).neq("auteur", monId()).limit(200),
     ]);
     if (projet !== id) return;
     if (error) console.error("Captures", error);
-    captures = (data ?? []) as Capture[];
+    captures = [...((data ?? []) as Capture[]), ...((epinglees.data ?? []) as Capture[])].sort((a, b) => b.cree_le.localeCompare(a.cree_le));
     nbAutres = count ?? 0;
   }
   majCoin();
+  majEpingles();
+}
+
+// --- Épingles : captures de référence montrées sur la maquette -----------------------------
+// Une pastille (vignette de l'image) posée par-dessus la vue 3D, à l'endroit choisi. Elle
+// reste visible à travers les murs pour se retrouver de loin ; un toucher ouvre l'image.
+
+const coucheEpingles = cree("div", "epingles-3d");
+document.getElementById("scene")!.after(coucheEpingles);
+const pastilles = new Map<string, { bouton: HTMLButtonElement; p: THREE.Vector3 }>();
+let cleCamera = "";
+
+async function epingler(c: Capture, oui: boolean) {
+  const avant = { epingle: c.epingle, epingle_p: c.epingle_p };
+  c.epingle = oui;
+  // Premier emplacement : le point que la capture regardait. « Déplacer » le corrige.
+  if (oui && !c.epingle_p && c.vue) c.epingle_p = [...(c.genre === "photo" ? c.vue.p : c.vue.c)];
+  majEpingles();
+  majGalerie();
+  if (!(await enregistrer(c, { epingle: oui, epingle_p: c.epingle_p ?? null }))) {
+    Object.assign(c, avant);
+    majEpingles();
+    majGalerie();
+  }
+}
+
+function majEpingles() {
+  for (const { bouton: b } of pastilles.values()) b.remove();
+  pastilles.clear();
+  cleCamera = "";
+  if (!iconesVisibles) return;
+  for (const c of captures) {
+    if (!c.epingle || !c.epingle_p) continue;
+    const b = cree("button", "epingle-3d");
+    b.type = "button";
+    b.title = `${c.message || "Capture épinglée"} · ${dateCourte(c.cree_le)}${c.auteur_nom ? " · " + c.auteur_nom : ""}`;
+    b.setAttribute("aria-label", "Ouvrir la capture épinglée" + (c.message ? " : " + c.message : ""));
+    const goutte = cree("span", "epingle-3d-goutte");
+    const img = cree("img");
+    img.alt = "";
+    montrerVignette(img, c);
+    goutte.append(img);
+    b.append(goutte);
+    if (c.message) b.append(cree("span", "epingle-3d-texte", c.message));
+    b.addEventListener("click", () => {
+      if (!estDeMoi(c) && portee !== "partagees") {
+        portee = "partagees";
+        void chargerAutres();
+      }
+      epingleesSeules = true;
+      ouvrirGalerie(c.id);
+    });
+    coucheEpingles.append(b);
+    pastilles.set(c.id, { bouton: b, p: new THREE.Vector3().fromArray(c.epingle_p) });
+  }
+}
+
+/** Replace les pastilles quand la caméra a bougé (comparaison peu coûteuse à chaque image). */
+function suivreEpingles() {
+  requestAnimationFrame(suivreEpingles);
+  if (!pastilles.size) return;
+  const cam = monde.camera.three;
+  const l = coucheEpingles.clientWidth;
+  const h = coucheEpingles.clientHeight;
+  const cle = cam.matrixWorld.elements.join() + cam.projectionMatrix.elements.join() + l + "x" + h;
+  if (cle === cleCamera) return;
+  cleCamera = cle;
+  const v = new THREE.Vector3();
+  for (const { bouton: b, p } of pastilles.values()) {
+    v.copy(p).project(cam);
+    const visible = v.z > -1 && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
+    b.hidden = !visible;
+    if (visible) b.style.transform = `translate(${((v.x + 1) / 2) * l}px, ${((1 - v.y) / 2) * h}px)`;
+  }
+}
+requestAnimationFrame(suivreEpingles);
+
+/** L'utilisateur touche l'endroit de la maquette où montrer l'épingle. */
+let poseEnCours: (() => void) | null = null;
+function placerEpingle(c: Capture) {
+  poseEnCours?.();
+  fermerGalerie();
+  const toile = monde.renderer!.three.domElement;
+  const bandeau = cree("div", "epingle-pose");
+  bandeau.append(
+    cree("span", "", "📌 Touchez l'endroit de la maquette où placer cette épingle"),
+    bouton("visite-puce", "Annuler", () => finir(true)),
+  );
+  document.body.append(bandeau);
+  let depart: { x: number; y: number; id: number } | null = null;
+  const appui = (e: PointerEvent) => {
+    depart = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  };
+  const relache = (e: PointerEvent) => {
+    const d = depart;
+    depart = null;
+    if (!d || d.id !== e.pointerId || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.stopImmediatePropagation();
+    void viser({ clientX: e.clientX, clientY: e.clientY })
+      .catch(() => null)
+      .then(async (v) => {
+        if (!v) return void alerte("Touchez un élément de la maquette (mur, dalle, poutre…).", 3000);
+        const avant = c.epingle_p;
+        c.epingle = true;
+        c.epingle_p = v.point.toArray();
+        finir(false);
+        majEpingles();
+        if (await enregistrer(c, { epingle: true, epingle_p: c.epingle_p })) alerte("Épingle placée. Touchez-la pour ouvrir l'image.", 3000);
+        else {
+          c.epingle_p = avant;
+          majEpingles();
+        }
+      });
+  };
+  const clavier = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.stopImmediatePropagation();
+    finir(true);
+  };
+  function finir(rouvrir: boolean) {
+    toile.removeEventListener("pointerdown", appui, true);
+    toile.removeEventListener("pointerup", relache, true);
+    window.removeEventListener("keydown", clavier, true);
+    toile.style.cursor = "";
+    bandeau.remove();
+    poseEnCours = null;
+    if (rouvrir) ouvrirGalerie(c.id);
+  }
+  poseEnCours = () => finir(false);
+  toile.addEventListener("pointerdown", appui, true);
+  toile.addEventListener("pointerup", relache, true);
+  window.addEventListener("keydown", clavier, true);
+  toile.style.cursor = "crosshair";
 }
 
 // --- Photos de chantier, situées dans la maquette -------------------------------------------

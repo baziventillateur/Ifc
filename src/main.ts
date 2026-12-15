@@ -28,6 +28,7 @@ import "./reglages-app";
 import "./outils/remarques";
 import "./outils/assistant";
 import "./outils/styles";
+import "./touches";
 
 const champFichier = el<HTMLInputElement>("fichier");
 const depot = el("depot");

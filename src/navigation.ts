@@ -586,12 +586,13 @@ export function definirVisite(actif: boolean) {
   majBoutonProjection();
 }
 
-// --- Clavier : marcher dans la maquette, comme dans un jeu vidéo -------------------------
-// ZQSD (clavier français) / WASD (clavier anglais) : marcher. On lit la place de la
-// touche, pas la lettre, donc les deux claviers marchent. Maj : courir.
-// Flèches : en visite (et en mode œil), elles tournent la tête ; ailleurs, elles marchent.
-// E / A (Q sur clavier anglais), Page haut / bas : monter, descendre (en visite : changer
-// d'étage, voir visite.ts).
+// --- Clavier : se déplacer dans la maquette, comme dans un jeu vidéo ----------------------
+// Les mêmes touches partout ; la visite (« mode jeu ») ajoute la marche au sol, les sauts
+// d'étage et les effets.
+// ZQSD (clavier français) / WASD (clavier anglais) : avancer, reculer, pas de côté. On lit
+// la place de la touche, pas la lettre, donc les deux claviers marchent. Maj : plus vite.
+// Flèches : tourner la tête. Espace / E / Page haut : monter ; C / A (Q sur clavier
+// anglais) / Page bas : descendre, en douceur (en visite au sol : changer d'étage, visite.ts).
 
 type Sens = "avant" | "arriere" | "gauche" | "droite" | "haut" | "bas";
 const TOUCHES: Record<string, Sens> = {
@@ -634,7 +635,8 @@ export function tournerRegard(lacet: number) {
 
 const sensDe = (e: KeyboardEvent): Sens | undefined => {
   const s = TOUCHES[e.key] ?? TOUCHES[e.code];
-  if (s || !volLibre()) return s;
+  // En visite au sol, Espace et C changent d'étage (visite.ts).
+  if (s || (visite && !volLibre())) return s;
   return e.code === "Space" ? "haut" : e.code === "KeyC" ? "bas" : undefined;
 };
 
@@ -653,6 +655,10 @@ let rapide = false;
 let dernier = 0;
 let boucle = 0;
 const VITESSE = 4; // mètres par seconde, hors visite
+// Hors visite, le déplacement est progressif : la vitesse rejoint en douceur celle demandée
+// (départ et arrêt amortis), sur les trois axes : avance, côté, montée.
+const elan = new THREE.Vector3();
+const AMORTI = 0.11; // secondes pour rejoindre environ 63 % de la vitesse visée
 const REGARD_LACET = 100; // flèches gauche / droite : degrés par seconde
 const REGARD_TANGAGE = 70; // flèches haut / bas
 
@@ -696,22 +702,36 @@ export function courseEnCours() {
 
 function pas(t: number) {
   boucle = 0;
-  if (!enfoncees.size) return;
+  if (visite) elan.set(0, 0, 0);
+  if (!enfoncees.size && elan.lengthSq() < 1e-4) {
+    elan.set(0, 0, 0);
+    return;
+  }
   const dt = Math.min(0.25, (t - dernier) / 1000);
   dernier = t;
   const facteur = enCourse() ? (visite ? 2 : 3) : 1;
-  const tete = oeil || visite;
+  // Les flèches tournent la tête, partout (comme en visite).
+  const tete = true;
   const marche = new Set<Sens>();
   const regarde = new Set<Sens>();
   for (const [code, s] of enfoncees) (tete && FLECHES.has(code) ? regarde : marche).add(s);
   const sens = (dans: Set<Sens>, plus: Sens, moins: Sens) => (dans.has(plus) ? 1 : 0) - (dans.has(moins) ? 1 : 0);
-  const avance = sens(marche, "avant", "arriere");
+  let avance = sens(marche, "avant", "arriere");
   // Gauche / droite : pas de côté, comme dans un jeu vidéo (la souris sert à tourner la tête).
-  const cote = sens(marche, "droite", "gauche");
+  let cote = sens(marche, "droite", "gauche");
   // En visite, on reste à hauteur d'yeux : ces touches changent d'étage (visite.ts),
   // sauf en anti-gravité où elles font monter et descendre.
   const volant = volLibre();
-  const monte = visite && !volant ? 0 : sens(marche, "haut", "bas");
+  let monte = visite && !volant ? 0 : sens(marche, "haut", "bas");
+  if (!visite) {
+    const k = 1 - Math.exp(-dt / AMORTI);
+    elan.x += (avance - elan.x) * k;
+    elan.y += (monte - elan.y) * k;
+    elan.z += (cote - elan.z) * k;
+    avance = elan.x;
+    monte = elan.y;
+    cote = elan.z;
+  }
   let lacet = sens(regarde, "droite", "gauche");
   const tangage = sens(regarde, "arriere", "avant");
   if (modeDrone()) {
@@ -730,7 +750,7 @@ function pas(t: number) {
   }
 
   if (avance || cote || monte) {
-    if (avance && !visite && monde.camera.projection.current === "Orthographic") {
+    if (Math.abs(avance) > 0.01 && !visite && monde.camera.projection.current === "Orthographic") {
       // Sans perspective, avancer ne change rien à l'image : on agrandit la vue. En visite,
       // on avance vraiment : la coupe suit l'œil (sinon elle restait en arrière).
       const cam = monde.camera.three as THREE.OrthographicCamera;

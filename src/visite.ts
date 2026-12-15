@@ -1599,11 +1599,52 @@ async function demarrer() {
   actions.replaceChildren();
   niveaux = regrouper(await solsDesNiveaux());
   if (!actif) return;
-  // Toucher la maquette sert à se placer (pas à ouvrir la fiche d'un élément).
-  definirModeClic(() => undefined);
   capDefaut.copy(avant.cible).sub(avant.pos).setY(0);
   inviterPleinEcran(true);
+  // Entrée directe : on se retrouve tout de suite à hauteur d'yeux, à l'étage le plus proche
+  // de l'endroit d'où l'on regardait. Choisir un autre niveau ou se placer sur le plan
+  // reste possible ensuite (puces « Niveau » et « Plan »).
+  if (niveaux.length && (await entrerDirectement())) return;
+  // Toucher la maquette sert à se placer (pas à ouvrir la fiche d'un élément).
+  definirModeClic(() => undefined);
   dessiner();
+}
+
+async function entrerDirectement() {
+  if (!avant) return false;
+  const boite = emprise();
+  let ici = avant.pos.clone();
+  let sol = niveauSous(ici.y);
+  // Vue d'ensemble, loin du bâtiment : on se pose à l'endroit regardé (centre de l'écran).
+  const ecart = boite.isEmpty()
+    ? 0
+    : Math.hypot(ici.x - THREE.MathUtils.clamp(ici.x, boite.min.x, boite.max.x), ici.z - THREE.MathUtils.clamp(ici.z, boite.min.z, boite.max.z));
+  const loin = ecart > 12 || (!boite.isEmpty() && ici.y > boite.max.y + 3);
+  if (loin) {
+    const r = monde.renderer!.three.domElement.getBoundingClientRect();
+    const vise = await pointDansMaquette(r.left + r.width / 2, r.top + r.height / 2).catch(() => null);
+    if (!actif) return true;
+    if (vise) {
+      ici = vise.p;
+      sol = vise.n;
+    }
+  }
+  if (!sol) return false;
+  niveau = sol;
+  place = new THREE.Vector3(ici.x, sol.y, ici.z);
+  const d = dirDefaut(place);
+  if (!loin) {
+    // Sur place : on glisse à hauteur d'yeux, sans grand mouvement de caméra.
+    if (estOrtho()) await definirProjection("Perspective");
+    const oeil = new THREE.Vector3(place.x, sol.y + yeux(), place.z);
+    const cible = oeil.clone().addScaledVector(d, 3);
+    await controles.setLookAt(oeil.x, oeil.y, oeil.z, cible.x, cible.y, cible.z, true);
+    if (!actif) return true;
+  }
+  await entrerEnMarche(d, loin);
+  if (etape !== "marche") return false;
+  alerte(`Niveau ${sol.nom}. « Niveau » pour changer d'étage, « Plan » pour choisir l'endroit.`, 5000);
+  return true;
 }
 
 /** Deux maquettes nomment souvent différemment le même étage : on fusionne les sols à moins de 30 cm. */

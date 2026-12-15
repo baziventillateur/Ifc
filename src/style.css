@@ -8154,3 +8154,191 @@ div.pswp .pswp__counter {
     max-width: 210px;
   }
 }
+
+/* --- Aide « Touches » : les raccourcis dessinés en touches, comme dans un jeu --------- */
+
+.btn-touches {
+  appearance: none;
+  position: fixed;
+  z-index: 11;
+  right: 168px;
+  top: calc(var(--haut-barre) + var(--haut-outils) + 8px);
+  width: 34px;
+  height: 34px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--bord);
+  border-radius: 50%;
+  background: var(--panneau-plein);
+  color: var(--doux);
+  cursor: pointer;
+}
+
+.btn-touches:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+@media (min-width: 820px) and (hover: hover) {
+  .btn-touches {
+    display: flex;
+  }
+}
+
+.touches-fond {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  background: rgba(8, 11, 15, 0.62);
+  backdrop-filter: blur(3px);
+}
+
+.touches-boite {
+  width: min(860px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  border: 1px solid var(--bord);
+  border-radius: 14px;
+  background: var(--panneau-plein);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+.touches-entete {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 9px 16px;
+  border-bottom: 1px solid var(--bord);
+  background: var(--panneau-plein);
+  font-size: 14px;
+}
+
+.touches-grille {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+  gap: 4px 22px;
+  padding: 10px 16px 6px;
+}
+
+.touches-bloc h3 {
+  margin: 6px 0 7px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.touches-paves {
+  display: flex;
+  gap: 26px;
+  margin-bottom: 8px;
+}
+
+.touches-colonne {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--doux);
+}
+
+.touches-pave {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.touches-pave-bas {
+  display: flex;
+  gap: 3px;
+}
+
+.touche {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--bord);
+  border-bottom-width: 3px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, var(--voile-2), var(--voile-1));
+  color: var(--texte);
+  font: 650 11.5px/1 system-ui, sans-serif;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+  white-space: nowrap;
+}
+
+.touches-pave .touche {
+  width: 30px;
+  height: 30px;
+  font-size: 13px;
+}
+
+.touche.large {
+  padding: 0 10px;
+}
+
+.touches-lignes {
+  display: flex;
+  flex-direction: column;
+}
+
+.touches-ligne {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  border-top: 1px solid var(--voile-1);
+  font-size: 12px;
+}
+
+.touches-combi {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.touches-ou,
+.touches-plus {
+  font-size: 10.5px;
+  color: var(--doux);
+}
+
+.touches-souris {
+  padding: 3px 8px;
+  border: 1px dashed var(--bord);
+  border-radius: 12px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.touches-action {
+  text-align: right;
+  color: var(--texte);
+}
+
+.touches-note {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--doux);
+}
+
+.touches-pied {
+  padding: 8px 16px 11px;
+  font-size: 11px;
+  color: var(--doux);
+}

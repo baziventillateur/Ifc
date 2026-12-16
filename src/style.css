@@ -8342,3 +8342,38 @@ div.pswp .pswp__counter {
   font-size: 11px;
   color: var(--doux);
 }
+
+/* Ligne « Locaux (volumes) » de la liste des maquettes. */
+.calque-locaux {
+  border-top: 1px solid var(--bord);
+}
+
+.calque-locaux[hidden],
+.calques.replie .calque-locaux {
+  display: none;
+}
+
+.calque-locaux .locaux-icone {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  color: var(--doux);
+}
+
+.calque-locaux .locaux-nombre {
+  flex: none;
+  font-size: 10px;
+  color: var(--doux);
+}
+
+.calques-locaux-masques {
+  display: inline-grid;
+  place-items: center;
+  margin-left: 5px;
+  color: var(--doux);
+}
+
+.calques-locaux-masques[hidden] {
+  display: none;
+}

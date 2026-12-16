@@ -6,7 +6,7 @@ import * as OBF from "@thatopen/components-front";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
-import { composants, monde, rafraichir, reglerPost, Signal, type MaterialDefinition } from "./noyau";
+import { alerte, composants, monde, rafraichir, reglerPost, Signal, type MaterialDefinition } from "./noyau";
 import {
   appliquerEtatCouleurs,
   changement,
@@ -483,6 +483,7 @@ export function oublierMaquette(id: string) {
   for (const c of couches) c.ids.delete(id);
   masquesFiltre.delete(id);
   masquesCompares.delete(id);
+  masquesLocaux.delete(id);
   isolement?.delete(id);
   if (selection.delete(id)) selectionModifiee.emit();
   if (masquesManuels.delete(id)) masquesModifies.emit();
@@ -629,6 +630,71 @@ export function definirMasquesCompares(masques: Ids | null) {
   return appliquerVisibilite();
 }
 
+// --- Locaux : volumes des pièces (IfcSpace) ---------------------------------------------------------
+// Les locaux sont des volumes pleins qui remplissent les pièces : utiles pour lire une surface
+// ou un nom, gênants pour voir et toucher ce qu'il y a dedans. Un réglage les masque tous
+// d'un coup, dans toutes les maquettes, sans toucher aux éléments ; il est gardé sur l'appareil.
+const CLE_LOCAUX = "nexbim-locaux-masques";
+const masquesLocaux: Ids = new Map();
+const locauxConnus = new Map<string, Promise<number[]>>();
+// Masqués par défaut, comme dans les visionneuses BIM courantes ; le choix de chacun est gardé.
+let locauxMasques = true;
+try {
+  locauxMasques = localStorage.getItem(CLE_LOCAUX) !== "0";
+} catch {
+  // Masqués par défaut.
+}
+export const locauxModifies = new Signal();
+export const locauxSontMasques = () => locauxMasques;
+
+function locauxDe(m: Maquette) {
+  let p = locauxConnus.get(m.id);
+  if (!p) {
+    p = m.modele.getItemsOfCategories([/^IFCSPACE$/]).then((r) => Object.values(r).flat());
+    locauxConnus.set(m.id, p);
+    p.catch(() => locauxConnus.delete(m.id));
+  }
+  return p;
+}
+
+/** Nombre de volumes de pièces dans les maquettes ouvertes. */
+export async function nombreLocaux() {
+  let n = 0;
+  for (const m of maquettes.values()) n += (await locauxDe(m).catch(() => [])).length;
+  return n;
+}
+
+/** Met à jour la liste des locaux à cacher ; renvoie vrai si elle a changé. */
+async function majMasquesLocaux() {
+  const avant = [...masquesLocaux].map(([k, v]) => k + ":" + v.size).join();
+  masquesLocaux.clear();
+  if (locauxMasques)
+    for (const m of [...maquettes.values()]) {
+      const ids = await locauxDe(m).catch(() => []);
+      if (ids.length) masquesLocaux.set(m.id, new Set(ids));
+    }
+  return avant !== [...masquesLocaux].map(([k, v]) => k + ":" + v.size).join();
+}
+
+export async function definirLocauxMasques(oui: boolean) {
+  locauxMasques = oui;
+  try {
+    localStorage.setItem(CLE_LOCAUX, oui ? "1" : "0");
+  } catch {
+    // Gardé pour la session.
+  }
+  await majMasquesLocaux();
+  locauxModifies.emit();
+  await appliquerVisibilite();
+}
+
+/** Une maquette vient d'être ouverte ou retirée : le réglage s'applique aussi à elle. */
+export async function suivreLocaux() {
+  for (const id of [...locauxConnus.keys()]) if (!maquettes.has(id)) locauxConnus.delete(id);
+  if ((await majMasquesLocaux()) && locauxMasques) await appliquerVisibilite();
+  locauxModifies.emit();
+}
+
 export function definirFiltre(masques: Ids) {
   masquesFiltre.clear();
   for (const [k, v] of masques) masquesFiltre.set(k, v);
@@ -673,9 +739,10 @@ export async function affichesDe(m: Maquette) {
   const filtre = masquesFiltre.get(m.id);
   const manuel = masquesManuels.get(m.id);
   const compare = masquesCompares.get(m.id);
+  const locaux = masquesLocaux.get(m.id);
   const garder = isolement ? (isolement.get(m.id) ?? new Set<number>()) : null;
   return (await idsAvecGeometrie(m)).filter(
-    (id) => !filtre?.has(id) && !manuel?.has(id) && !compare?.has(id) && (!garder || garder.has(id)),
+    (id) => !filtre?.has(id) && !manuel?.has(id) && !compare?.has(id) && !locaux?.has(id) && (!garder || garder.has(id)),
   );
 }
 
@@ -688,6 +755,7 @@ export function appliquerVisibilite() {
         ...(masquesFiltre.get(m.id) ?? []),
         ...(masquesManuels.get(m.id) ?? []),
         ...(masquesCompares.get(m.id) ?? []),
+        ...(masquesLocaux.get(m.id) ?? []),
         ...deplacesDe(m.id),
       ]);
       const garder = isolement ? (isolement.get(m.id) ?? new Set<number>()) : null;
@@ -757,6 +825,11 @@ export function couleursModifiees() {
 }
 
 export function definirIsolement(ids: Ids | null) {
+  // Isoler un local alors que les locaux sont masqués donnerait un écran vide : on les réaffiche.
+  if (ids && locauxMasques && [...ids].some(([mid, liste]) => [...liste].some((id) => masquesLocaux.get(mid)?.has(id)))) {
+    void definirLocauxMasques(false);
+    alerte("Locaux réaffichés pour l'isolement.", 3500);
+  }
   return avecHistorique("isolement", () => definirIsolementBrut(ids), undefined);
 }
 
@@ -765,5 +838,7 @@ export function masquer(ids: Ids) {
 }
 
 export function reafficher(ids?: Ids) {
+  // « Tout réafficher » ne touche pas au réglage des locaux : on le dit, pour ne pas les chercher.
+  if (!ids && locauxMasques && masquesLocaux.size) alerte("Les locaux restent masqués (panneau Maquettes).", 3500);
   return avecHistorique("réaffichage", () => reafficherBrut(ids), undefined);
 }

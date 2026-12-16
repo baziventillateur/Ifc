@@ -34,6 +34,11 @@ import {
   oublierMaquette,
   persoModifiee,
   reinitialiserCouleurs,
+  definirLocauxMasques,
+  locauxModifies,
+  locauxSontMasques,
+  nombreLocaux,
+  suivreLocaux,
   selectionIds,
   selectionModifiee,
 } from "./apparence";
@@ -285,6 +290,46 @@ function dessinerCalques() {
 }
 
 changement.on(dessinerCalques);
+
+// Ligne « Locaux (volumes) » sous les maquettes : même œil que pour une maquette, il affiche
+// ou masque d'un coup tous les locaux (IfcSpace), sans toucher aux éléments.
+const rangLocaux = cree("div", "calque calque-locaux");
+rangLocaux.hidden = true;
+calquesPied.before(rangLocaux);
+// Rappel dans l'en-tête, visible panneau replié : les locaux sont masqués.
+const rappelLocaux = cree("span", "calques-locaux-masques");
+rappelLocaux.hidden = true;
+rappelLocaux.title = "Locaux masqués";
+rappelLocaux.innerHTML =
+  '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z"/><path d="M3 13 13 3"/></svg>';
+el("calques-titre").after(rappelLocaux);
+async function dessinerLocaux() {
+  const n = await nombreLocaux();
+  rangLocaux.hidden = n === 0;
+  const masques = locauxSontMasques();
+  rappelLocaux.hidden = n === 0 || !masques;
+  if (!n) return;
+  const basculer = () => {
+    void definirLocauxMasques(!masques);
+    alerte(masques ? "Locaux affichés." : `${n} loc${n > 1 ? "aux" : "al"} masqué${n > 1 ? "s" : ""}.`, 2500);
+  };
+  const info = masques ? "Afficher les volumes des locaux (toutes les maquettes)" : "Masquer les volumes des locaux (toutes les maquettes)";
+  const nom = cree("button", "calque-nom");
+  nom.type = "button";
+  nom.title = info;
+  nom.addEventListener("click", basculer);
+  const icone = cree("span", "locaux-icone");
+  icone.innerHTML =
+    '<svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13.5 4.6v6.8L8 14.2 2.5 11.4V4.6Z" fill="currentColor" fill-opacity="0.28"/><path d="M2.5 4.6 8 7.4l5.5-2.8M8 7.4v6.8" fill="none"/></svg>';
+  const nombre = cree("span", "locaux-nombre", String(n));
+  nombre.title = `${n} loc${n > 1 ? "aux" : "al"} dans les maquettes ouvertes`;
+  nom.append(icone, cree("span", "texte", "Locaux (volumes)"), nombre);
+  const oeil = boutonIcone(masques ? "oeilBarre" : "oeil", basculer, info, "icone" + (masques ? " eteint" : ""));
+  oeil.setAttribute("aria-pressed", String(!masques));
+  rangLocaux.replaceChildren(nom, oeil);
+}
+locauxModifies.on(() => void dessinerLocaux());
+changement.on(() => void suivreLocaux());
 
 calquesEntete.addEventListener("click", () => replierCalques(!calques.classList.contains("replie")));
 

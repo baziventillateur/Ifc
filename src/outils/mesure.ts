@@ -432,8 +432,31 @@ function axeDominant(d: THREE.Vector3, p: Point) {
   return choix.reduce((m, x) => (Math.abs(x[2]) > Math.abs(m[2]) ? x : m));
 }
 
+/**
+ * Contrainte au clavier après le premier point d'une cote : flèche haut ou bas = cote
+ * verticale, flèche gauche ou droite = cote horizontale. La même flèche la retire.
+ */
+let contrainte: "verticale" | "horizontale" | null = null;
+
 function calculer(a: Point, b: THREE.Vector3): Calcul {
   const d = b.clone().sub(a.point);
+  if (contrainte === "verticale") {
+    const c = d.dot(HAUT);
+    return { a: a.point, b, axe: "hauteur", valeur: Math.abs(c), f1: b.clone().addScaledVector(HAUT, -c), f2: b.clone() };
+  }
+  if (contrainte === "horizontale") {
+    if (reglages.ortho) {
+      // Le long de l'axe horizontal du bâtiment le plus proche du pointeur.
+      const { h1, h2 } = axesDe(a);
+      const c1 = d.dot(h1);
+      const c2 = d.dot(h2);
+      const [axe, dir, c]: [Axe, THREE.Vector3, number] = Math.abs(c1) >= Math.abs(c2) ? ["h1", h1, c1] : ["h2", h2, c2];
+      return { a: a.point, b, axe, valeur: Math.abs(c), f1: b.clone().addScaledVector(dir, -c), f2: b.clone() };
+    }
+    // Mode libre : distance à plat, dans la direction du pointeur.
+    const plat = d.clone().setY(0);
+    return { a: a.point, b, axe: "h1", valeur: plat.length(), f1: b.clone().sub(plat), f2: b.clone() };
+  }
   if (!reglages.ortho) return { a: a.point, b, axe: "libre", valeur: d.length(), f1: a.point.clone(), f2: b.clone() };
   const [axe, dir, c] = axeDominant(d, a);
   // La cote est placée au second point et remonte jusqu'au niveau du premier.
@@ -811,6 +834,7 @@ function oublierSaisie() {
   apercuChaine = null;
   oublierContour();
   premier = null;
+  contrainte = null;
   apercuDistance?.trace.remove();
   apercuDistance?.etiquette.remove();
   apercuDistance = null;
@@ -1057,6 +1081,27 @@ window.addEventListener(
   "keydown",
   (e) => {
     if (!actif) return;
+    // Premier point posé : les flèches contraignent la cote (au lieu de tourner la vue).
+    const fleche = e.key === "ArrowUp" || e.key === "ArrowDown" ? "verticale" : e.key === "ArrowLeft" || e.key === "ArrowRight" ? "horizontale" : null;
+    if (fleche && premier && reglages.mode === "distance" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const c = e.target as HTMLElement | null;
+      if (c?.closest("input, textarea, select, [contenteditable]")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.repeat) return;
+      contrainte = contrainte === fleche ? null : fleche;
+      alerte(
+        contrainte === "verticale"
+          ? "↕ Cote verticale. Flèche haut ou bas pour libérer."
+          : contrainte === "horizontale"
+            ? "↔ Cote horizontale. Flèche gauche ou droite pour libérer."
+            : "Cote libérée.",
+        2200,
+      );
+      majApercus();
+      retracer();
+      return;
+    }
     if (e.key === "Enter" && polygone.length) terminerSurface();
     else if (e.key === "Enter" && chaine.length) terminerChaine(false);
     else if (e.key === "Escape" && (premier || polygone.length || chaine.length)) {
@@ -1390,7 +1435,7 @@ enregistrerOutil("mesure", "Mesure", "Mesurer", (section) => {
       }),
     );
     aide.textContent = {
-      distance: "Touchez deux points : la cote suit le pointeur après le premier. Repère vert : sommet (carré), arête (losange).",
+      distance: "Touchez deux points : la cote suit le pointeur après le premier. Après le premier point, flèche ↑ ou ↓ : cote verticale ; ← ou → : cote horizontale. Repère vert : sommet (carré), arête (losange).",
       chaine: "Touchez les angles l'un après l'autre : chaque côté reçoit sa cote. Touchez le premier point pour fermer, ou « Terminer » (Entrée).",
       contour: "Touchez une face (dessus de dalle, voile…) : chaque côté de son contour est coté. En vue de dessus, c'est le plan coté de la dalle.",
       surface: "Touchez les sommets, puis le premier sommet (ou « Terminer », ou Entrée) pour fermer la surface.",

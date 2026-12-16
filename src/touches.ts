@@ -74,6 +74,14 @@ export function basculerTouches() {
       ]),
     ),
     bloc(
+      "Mesure",
+      lignes([
+        [["↑", "↓"], "Après le 1er point : cote verticale"],
+        [["←", "→"], "Après le 1er point : cote horizontale"],
+        [["Échap"], "Annuler le point, puis revenir à Sélection"],
+      ]),
+    ),
+    bloc(
       "Souris",
       lignes([
         [["🖱 Clic gauche + glisser"], "Tourner autour de la maquette"],

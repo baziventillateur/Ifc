@@ -277,8 +277,16 @@ export function attente(texte: string | null, avancement?: number) {
 }
 
 let minuterieAlerte: number | undefined;
-export function alerte(texte: string, duree = 6000) {
+export function alerte(texte: string, duree = 6000, action?: { libelle: string; faire: () => void }) {
   aide.textContent = texte;
+  if (action) {
+    // Message avec un geste possible (« Annuler ») : le bouton vit le temps du message.
+    const b = bouton("alerte-action", action.libelle, () => {
+      aide.classList.add("cache");
+      action.faire();
+    });
+    aide.append(" ", b);
+  }
   aide.classList.remove("cache");
   window.clearTimeout(minuterieAlerte);
   minuterieAlerte = window.setTimeout(() => aide.classList.add("cache"), duree);

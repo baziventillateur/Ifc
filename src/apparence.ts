@@ -637,12 +637,12 @@ export function definirMasquesCompares(masques: Ids | null) {
 const CLE_LOCAUX = "nexbim-locaux-masques";
 const masquesLocaux: Ids = new Map();
 const locauxConnus = new Map<string, Promise<number[]>>();
-// Masqués par défaut, comme dans les visionneuses BIM courantes ; le choix de chacun est gardé.
-let locauxMasques = true;
+// Affichés par défaut ; le choix de chacun est gardé sur son appareil.
+let locauxMasques = false;
 try {
-  locauxMasques = localStorage.getItem(CLE_LOCAUX) !== "0";
+  locauxMasques = localStorage.getItem(CLE_LOCAUX) === "1";
 } catch {
-  // Masqués par défaut.
+  // Affichés par défaut.
 }
 export const locauxModifies = new Signal();
 export const locauxSontMasques = () => locauxMasques;
@@ -694,6 +694,9 @@ export async function suivreLocaux() {
   if ((await majMasquesLocaux()) && locauxMasques) await appliquerVisibilite();
   locauxModifies.emit();
 }
+
+// Une vue ou une capture retient aussi ce réglage.
+enregistrerEtat("locaux", () => locauxMasques, (v: boolean) => (v === locauxMasques ? undefined : definirLocauxMasques(!!v)), 0);
 
 export function definirFiltre(masques: Ids) {
   masquesFiltre.clear();

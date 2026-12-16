@@ -8377,3 +8377,294 @@ div.pswp .pswp__counter {
 .calques-locaux-masques[hidden] {
   display: none;
 }
+
+/* --- Coupes multiples : une ligne par coupe dans le panneau, rang sur la poignée ------- */
+
+.coupe-ligne {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 28px;
+  border-bottom: 1px solid var(--voile-2);
+  font-size: 12px;
+}
+
+.coupe-actions {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+
+.coupe-ajouter {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.coupe-ajouter.actif {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.poignee-coupe[data-rang]:not([data-rang=""])::after {
+  content: attr(data-rang);
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  min-width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  background: #1b1f24;
+  color: #fff;
+  font: 700 9px/14px system-ui, sans-serif;
+  text-align: center;
+}
+
+/* --- Vues enregistrées --------------------------------------------------------------- */
+
+.vues-nouveau {
+  width: 100%;
+}
+
+.vues-formulaire {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vues-formulaire[hidden] {
+  display: none;
+}
+
+.vues-formulaire-actions {
+  display: flex;
+  gap: 5px;
+}
+
+.vues-formulaire-actions .btn {
+  flex: 1;
+}
+
+.vues-liste {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+}
+
+.vues-groupe {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 3px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--bord);
+  background: none;
+  color: var(--doux);
+  font: 700 10.5px/1.4 inherit;
+  font-family: inherit;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vues-groupe-nom {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vues-groupe-nombre {
+  font-weight: 500;
+}
+
+.vue-ligne {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--voile-2);
+  border-left: 2px solid transparent;
+}
+
+.vue-ligne.courante {
+  border-left-color: var(--accent);
+  background: var(--voile-1);
+}
+
+.vue-ouvrir {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px 4px 4px;
+  border: 0;
+  background: none;
+  color: var(--texte);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vue-ouvrir:hover strong {
+  color: var(--accent);
+}
+
+.vue-vignette {
+  flex: none;
+  width: 52px;
+  height: 30px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--voile-2);
+}
+
+.vue-texte {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.vue-texte strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vue-maj {
+  flex: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.vue-plus {
+  flex: none;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.coupe-nom {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.coupe-pastille {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  background: #ff8a1f;
+  color: #1b1206;
+  font: 700 10px/1 system-ui, sans-serif;
+}
+
+.coupe-ligne.designee {
+  background: var(--voile-2);
+}
+
+.poignee-coupe.designee {
+  scale: 1.25;
+  box-shadow: 0 0 0 3px rgba(255, 138, 31, 0.45);
+}
+
+.axe-coupe.designee {
+  stroke-width: 3;
+}
+
+.coupe-pied {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.coupe-pied .coupe-ajouter {
+  flex: 1;
+  width: auto;
+  margin-top: 0;
+}
+
+.coupe-tout {
+  flex: none;
+  color: var(--danger);
+}
+
+/* Bouton d'un message (« Annuler »). */
+.alerte-action {
+  appearance: none;
+  margin-left: 8px;
+  padding: 2px 9px;
+  border: 1px solid currentColor;
+  border-radius: 9px;
+  background: none;
+  color: var(--accent);
+  font: 600 12px/1.4 inherit;
+  font-family: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+@media (pointer: coarse) {
+  .coupe-ligne {
+    min-height: 40px;
+    flex-wrap: wrap;
+  }
+
+  .coupe-actions .lien {
+    padding: 8px 6px;
+  }
+}
+
+.vues-formulaire-titre {
+  font-size: 12px;
+}
+
+.vues-groupes[hidden] {
+  display: none;
+}
+
+.vue-bloc {
+  border-left: 2px solid var(--accent);
+  background: var(--voile-1);
+}
+
+.vue-bloc .vue-ligne {
+  border-left: 0;
+  border-bottom: 0;
+  background: none;
+}
+
+.vue-maj-ligne {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 0 6px 5px 8px;
+  border-bottom: 1px solid var(--voile-2);
+}
+
+@media (pointer: coarse) {
+  .vue-ouvrir {
+    min-height: 44px;
+  }
+
+  .vue-plus {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}

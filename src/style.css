@@ -8668,3 +8668,36 @@ div.pswp .pswp__counter {
     min-height: 40px;
   }
 }
+
+/* Détacher une version : petit bandeau sous la ligne de la version. */
+.pj-detacher {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  margin: 2px 0 6px;
+  border: 1px dashed var(--bord);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.pj-detacher[hidden] {
+  display: none;
+}
+
+.pj-detacher .pj-ranger {
+  flex: 1;
+  min-width: 140px;
+}
+
+.pj-detacher-note {
+  flex-basis: 100%;
+  color: var(--doux);
+}
+
+.pj-ranger-aide {
+  display: block;
+  margin-top: 4px;
+  color: var(--doux);
+}

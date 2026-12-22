@@ -1588,11 +1588,63 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
           }, "Créateur du projet : remettre cette version en version actuelle"));
         }
       }
+      // Déposée par erreur comme version d'une autre maquette : le créateur la détache, elle
+      // devient une maquette à part, rangée dans le dossier choisi.
+      let detacher: HTMLElement | null = null;
+      if (createur() && versions.length > 1) {
+        actions.append(bouton("lien", "Détacher", () => {
+          if (!detacher) return;
+          const ouvrir = detacher.hidden;
+          // Un seul bandeau ouvert à la fois.
+          for (const autre of liste.querySelectorAll<HTMLElement>(".pj-detacher")) autre.hidden = true;
+          detacher.hidden = !ouvrir;
+        }, "Ce fichier n'est pas une version de cette maquette : en faire une maquette à part, dans le dossier de votre choix"));
+        detacher = cree("div", "pj-detacher");
+        detacher.hidden = true;
+        const ou = cree("select", "pj-ranger");
+        ou.setAttribute("aria-label", "Dossier de destination");
+        const option = (valeur: string, libelle: string) => {
+          const o = cree("option", "", libelle);
+          o.value = valeur;
+          o.selected = (dossierExiste(f.dossier_id) ? f.dossier_id : "") === valeur;
+          ou.append(o);
+        };
+        option("", "Non classée");
+        for (const racine of sousDossiers(null)) {
+          option(racine.id, racine.nom);
+          for (const lot of sousDossiers(racine.id)) option(lot.id, `   ${racine.nom} › ${lot.nom}`);
+        }
+        // Si c'est la version actuelle, la plus récente des autres reprend ce rôle.
+        const reste = [...versions].reverse().find((x) => x.id !== v.id);
+        const bandeau = detacher;
+        const n = numeroDe(v);
+        detacher.append(
+          cree("span", "", `Ce fichier n'est pas une version de cette maquette ? Faire de la v${n} une maquette à part, dans :`),
+          ou,
+          bouton("btn principal", `Détacher la v${n}`, async () => {
+            const { error } = await nuage.rpc("detacher_version", { m: v.id, dossier: ou.value || null });
+            if (error) return alerte(/SEULE/.test(error.message) ? "C'est la seule version de cette maquette : utilisez « Déplacer dans le dossier »." : messageErreur(error));
+            const dossier = ou.selectedOptions[0]?.textContent?.trim() || "Non classée";
+            await terminerComparaison();
+            vuePanneau.details.delete(f.id);
+            vuePanneau.details.add(v.id);
+            if (etat.courant) await ouvrirProjet(etat.courant);
+            const nom = etat.fichiers.find((x) => x.id === v.id)?.nom ?? v.nom;
+            ouvrirPanneau(
+              `v${n} détachée : c'est maintenant la maquette « ${nomLocal(nom)} », dans ${dossier}. Cochez-la pour la charger.` +
+                (actuelle && reste ? ` La v${numeroDe(reste)} est redevenue la version actuelle.` : ""),
+            );
+          }),
+          bouton("lien", "Annuler", () => (bandeau.hidden = true)),
+          cree("small", "pj-detacher-note", `Action définitive : la v${n} quittera cet historique.` + (actuelle && reste ? ` La v${numeroDe(reste)} redeviendra la version actuelle.` : "")),
+        );
+      }
       const tel = bouton("pj-mini", "", () => void telechargerIfc(v), "Télécharger le fichier IFC de cette version");
       tel.innerHTML = ICO.telecharger;
       actions.append(tel);
       ligne.append(quoi, actions);
       liste.append(ligne);
+      if (detacher) liste.append(detacher);
     }
     det.append(liste);
 
@@ -1626,9 +1678,12 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
           await chargerDetails();
           redessiner();
         });
-        const etiquette = cree("label", "pj-ranger-etiquette", "Dossier ");
+        const etiquette = cree("label", "pj-ranger-etiquette", "Déplacer dans le dossier ");
         etiquette.append(ranger);
         actions.append(etiquette);
+        // Le déplacement emporte toutes les versions : on aiguille vers « Détacher » pour un seul fichier.
+        if (versions.length > 1)
+          det.append(cree("small", "pj-ranger-aide", `Déplace les ${versions.length} versions. Un seul fichier mal rangé ? Utilisez « Détacher » sur sa ligne.`));
       }
       actions.append(bouton("lien danger", "Supprimer", () => void mettreALaCorbeille(f)));
       det.append(actions);

@@ -1,7 +1,10 @@
 // Notifications sur l'appareil (Web Push) de NexBim.
 // 1. Depuis la base (pg_net, en-tête x-cle-outil, voir prive.notifier) :
 //    - « arrivee »  : quelqu'un ouvre NexBim → l'administrateur est prévenu (s'il l'a demandé) ;
-//    - « maquette » : nouvelle maquette dans un projet → les autres personnes du projet ;
+//    - « maquette » : nouvelle maquette dans un projet → les autres personnes du projet, et un
+//                     e-mail au créateur du projet (quand ce n'est pas lui qui dépose) ;
+//    - « recap »    : chaque semaine, un e-mail par projet à ses membres : maquettes et versions
+//                     déposées dans les 7 derniers jours (rien n'est envoyé s'il n'y en a pas) ;
 //    - « membre »   : invité arrivé → le créateur du projet ; projet partagé → la personne ajoutée.
 // 2. Depuis l'appli (personne connectée) :
 //    - « preparer » : crée les clés VAPID au tout premier usage et renvoie la clé publique ;
@@ -10,6 +13,9 @@
 // Les clés : publique dans prive.vapid, privée dans le coffre (vault), lue ici seulement.
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { envoyer } from "../_partage/courriels/envoi.ts";
+import { COULEURS, SITE, echapper, miseEnPage } from "../_partage/courriels/mise-en-page.ts";
+import { COMMUN } from "../_partage/courriels/textes.ts";
 
 const ENTETES = {
   "Access-Control-Allow-Origin": "*",
@@ -90,6 +96,162 @@ async function reglage(cle: string) {
   return (data?.valeur ?? {}) as Record<string, unknown>;
 }
 
+// --- E-mails de dépôt : au créateur à chaque dépôt, récapitulatif hebdomadaire à l'équipe -----
+const POLICE = "'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const sansIfc = (nom: unknown) => String(nom ?? "").replace(/\.ifc$/i, "");
+const quand = (iso: string) =>
+  new Date(iso).toLocaleString("fr-FR", { timeZone: "Europe/Paris", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const poids = (o: number) => (o >= 1e6 ? `${(o / 1e6).toFixed(1).replace(".", ",")} Mo` : `${Math.max(1, Math.round(o / 1e3))} Ko`);
+
+interface Depot {
+  id: string;
+  nom: string;
+  serie: string;
+  dossier_id: string | null;
+  depose_par: string;
+  cree_le: string;
+  taille: number;
+}
+
+/** Complète des dépôts : numéro de version, dossier, prénom de la personne. */
+async function decrire(projetId: string, depots: Depot[]) {
+  const [{ data: toutes }, { data: dossiers }, { data: profils }] = await Promise.all([
+    service.from("maquettes").select("id, serie, cree_le").eq("projet_id", projetId).is("supprime_le", null),
+    service.from("dossiers").select("id, parent_id, nom").eq("projet_id", projetId),
+    service.from("profils").select("id, prenom, email").in("id", [...new Set(depots.map((d) => d.depose_par))]),
+  ]);
+  const dossier = (id: string | null) => {
+    const d = (dossiers ?? []).find((x) => x.id === id);
+    if (!d) return "Non classée";
+    const parent = (dossiers ?? []).find((x) => x.id === d.parent_id);
+    return parent ? `${parent.nom} › ${d.nom}` : d.nom;
+  };
+  return depots.map((d) => {
+    const serie = (toutes ?? []).filter((x) => x.serie === d.serie).sort((a, b) => a.cree_le.localeCompare(b.cree_le));
+    const rang = Math.max(1, serie.findIndex((x) => x.id === d.id) + 1);
+    return {
+      nom: sansIfc(d.nom),
+      version: rang,
+      nouvelle: rang === 1,
+      dossier: dossier(d.dossier_id),
+      par: nomDe((profils ?? []).find((x) => x.id === d.depose_par) ?? null),
+      le: quand(d.cree_le),
+      taille: poids(d.taille),
+    };
+  });
+}
+type Ligne = Awaited<ReturnType<typeof decrire>>[number];
+
+/** Liste des dépôts, en carte blanche sous le bouton. */
+function carteDepots(lignes: Ligne[]) {
+  const rangs = lignes
+    .map(
+      (l, i) => `<tr><td style="padding:12px 16px;${i ? `border-top:1px solid #E6E9EE;` : ""}">
+<div style="font:700 15px/21px ${POLICE};color:${COULEURS.nuit};">${echapper(l.nom)}</div>
+<div style="font:400 13px/19px ${POLICE};color:${COULEURS.texte};padding-top:2px;">
+<span style="display:inline-block;background:${l.nouvelle ? "#E7F6EC" : "#FFF1E0"};color:${l.nouvelle ? "#17703A" : "#9A4E07"};font:700 11px/16px ${POLICE};padding:1px 8px;border-radius:999px;">${l.nouvelle ? "Nouvelle maquette" : `Version ${l.version}`}</span>
+&nbsp;${echapper(l.dossier)} · ${echapper(l.taille)}</div>
+<div style="font:400 12px/18px ${POLICE};color:${COULEURS.pied};padding-top:2px;">Déposée par ${echapper(l.par)}, ${echapper(l.le)}</div>
+</td></tr>`,
+    )
+    .join("");
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${COULEURS.blanc};border-radius:14px;">${rangs}</table>`;
+}
+const texteDepots = (lignes: Ligne[]) =>
+  lignes.map((l) => `- ${l.nom} — ${l.nouvelle ? "nouvelle maquette" : `version ${l.version}`} — ${l.dossier} — par ${l.par}, ${l.le}`).join("\n");
+
+function courrielDepots(o: { sujet: string; apercu: string; badge: string; titre: string; intro: string; lignes: Ligne[]; projetId: string; raison: string }) {
+  const c = COMMUN.fr;
+  const lien = `${SITE}?projet=${o.projetId}`;
+  const { html, texte } = miseEnPage({
+    langue: "fr",
+    apercu: o.apercu,
+    badge: o.badge,
+    titre: o.titre,
+    introHtml: echapper(o.intro),
+    introTexte: o.intro,
+    bouton: { libelle: "Ouvrir le projet", lien },
+    visuel: carteDepots(o.lignes),
+    visuelTexte: texteDepots(o.lignes),
+    secours: c.secours,
+    raison: o.raison,
+    application: c.application,
+    contact: c.contact,
+    slogan: c.slogan,
+  });
+  return { sujet: o.sujet, html, texte };
+}
+
+/** E-mail au créateur du projet : quelqu'un d'autre vient d'y déposer une maquette. */
+async function courrielDepot(projet: { nom: string; proprietaire: string }, projetId: string, depot: Depot) {
+  if (depot.depose_par === projet.proprietaire) return { ignore: "createur" };
+  const { data: createur } = await service.from("profils").select("email").eq("id", projet.proprietaire).maybeSingle();
+  if (!createur?.email) return { ignore: "sans e-mail" };
+  const [ligne] = await decrire(projetId, [depot]);
+  const quoi = ligne.nouvelle ? "une nouvelle maquette" : `la version ${ligne.version} d'une maquette`;
+  return envoyer(
+    createur.email,
+    courrielDepots({
+      sujet: `${ligne.par} a déposé ${ligne.nouvelle ? "une maquette" : `une version ${ligne.version}`} · ${projet.nom}`,
+      apercu: `« ${ligne.nom} » dans ${ligne.dossier}.`,
+      badge: "Nouveau dépôt",
+      titre: `${ligne.par} a déposé ${quoi}`,
+      intro: `Dans votre projet « ${projet.nom} ». Ouvrez-le pour vérifier qu'elle est bien placée et rangée dans le bon dossier.`,
+      lignes: [ligne],
+      projetId,
+      raison: `Vous recevez cet e-mail parce que vous avez créé le projet « ${projet.nom} » sur NexBim.`,
+    }),
+    { etiquette: "depot" },
+  );
+}
+
+/**
+ * Récapitulatif de la semaine : un e-mail par projet à son créateur et à ses membres, s'il y a eu
+ * des dépôts dans les 7 derniers jours. `essai` : une seule adresse reçoit tout (aperçu).
+ */
+async function recapitulatif(essai?: string) {
+  const depuis = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const { data: recents } = await service
+    .from("maquettes")
+    .select("id, projet_id, nom, serie, dossier_id, depose_par, cree_le, taille")
+    .is("supprime_le", null)
+    .gt("cree_le", depuis)
+    .order("cree_le", { ascending: false })
+    .limit(500);
+  const parProjet = new Map<string, Depot[]>();
+  for (const d of recents ?? []) parProjet.set(d.projet_id, [...(parProjet.get(d.projet_id) ?? []), d as Depot]);
+  let envoyes = 0;
+  let echecs = 0;
+  for (const [projetId, depots] of parProjet) {
+    const [{ data: projet }, { data: membres }] = await Promise.all([
+      service.from("projets").select("nom, proprietaire").eq("id", projetId).maybeSingle(),
+      service.from("membres").select("utilisateur_id").eq("projet_id", projetId),
+    ]);
+    if (!projet) continue;
+    const ids = [...new Set([projet.proprietaire, ...(membres ?? []).map((m) => m.utilisateur_id)])];
+    const { data: profils } = await service.from("profils").select("email").in("id", ids);
+    const adresses = essai ? [essai] : [...new Set((profils ?? []).map((p) => p.email).filter(Boolean))];
+    const lignes = await decrire(projetId, depots.slice(0, 30));
+    const n = depots.length;
+    const courriel = courrielDepots({
+      sujet: `Cette semaine sur « ${projet.nom} » : ${n} dépôt${n > 1 ? "s" : ""} de maquette`,
+      apercu: lignes.slice(0, 3).map((l) => l.nom).join(", "),
+      badge: "Récap de la semaine",
+      titre: n > 1 ? `${n} maquettes déposées cette semaine` : "1 maquette déposée cette semaine",
+      intro: `Voici ce qui a été déposé dans le projet « ${projet.nom} » ces 7 derniers jours. Dans NexBim, « Projet » puis « Maquettes » permet de charger les nouvelles versions.`,
+      lignes,
+      projetId,
+      raison: `Vous recevez ce récapitulatif chaque semaine où des maquettes sont déposées, parce que vous faites partie du projet « ${projet.nom} » sur NexBim.`,
+    });
+    for (const a of adresses) {
+      const r = await envoyer(a as string, courriel, { etiquette: "recap_depots" });
+      if (r.ok) envoyes++;
+      else echecs++;
+    }
+  }
+  return { projets: parProjet.size, envoyes, echecs };
+}
+
 // --- Événements venus de la base ------------------------------------------------------------
 async function evenement(e: Record<string, unknown>) {
   if (e.evenement === "arrivee") {
@@ -116,12 +278,29 @@ async function evenement(e: Record<string, unknown>) {
     ]);
     if (!projet) return { ignore: "projet" };
     const cibles = [projet.proprietaire, ...(membres ?? []).map((m) => m.utilisateur_id)].filter((id) => id !== e.par);
-    return envoyerA(cibles, {
-      title: `Nouvelle maquette · ${projet.nom}`,
-      body: `${nomDe(auteur)} a déposé « ${String(e.nom ?? "").replace(/\.ifc$/i, "")} ».`,
-      url: `./?projet=${projetId}`,
-      tag: `maquette-${projetId}`,
-    });
+    const [push, courriel] = await Promise.all([
+      envoyerA(cibles, {
+        title: `Nouvelle maquette · ${projet.nom}`,
+        body: `${nomDe(auteur)} a déposé « ${String(e.nom ?? "").replace(/\.ifc$/i, "")} ».`,
+        url: `./?projet=${projetId}`,
+        tag: `maquette-${projetId}`,
+      }),
+      (async () => {
+        if (!e.id) return { ignore: "sans identifiant" };
+        const { data: depot } = await service
+          .from("maquettes")
+          .select("id, nom, serie, dossier_id, depose_par, cree_le, taille")
+          .eq("id", String(e.id))
+          .maybeSingle();
+        return depot ? courrielDepot(projet, projetId, depot as Depot) : { ignore: "maquette" };
+      })().catch((x) => ({ erreur: String(x).slice(0, 120) })),
+    ]);
+    return { ...push, courriel };
+  }
+
+  if (e.evenement === "recap") {
+    const essai = typeof e.essai === "string" && /^[^@\s]+@[^@\s]+$/.test(e.essai) ? e.essai : undefined;
+    return recapitulatif(essai);
   }
 
   if (e.evenement === "membre") {

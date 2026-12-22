@@ -8809,3 +8809,115 @@ div.pswp .pswp__counter {
   font-size: 11px;
   color: var(--doux);
 }
+
+/* --- Rappel avant dépôt d'une maquette ---------------------------------------------- */
+
+.depot-resume {
+  padding: 8px 10px;
+  border: 1px solid var(--bord);
+  border-radius: 9px;
+  background: var(--voile-1);
+}
+
+.depot-fichier {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.depot-fichier strong {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.depot-fichier span {
+  flex: none;
+  color: var(--doux);
+}
+
+.depot-destination {
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: var(--doux);
+}
+
+.depot-titre {
+  margin: 10px 0 4px;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.depot-controle {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.depot-controle li {
+  position: relative;
+  padding-left: 20px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.depot-controle li::before {
+  content: "•";
+  position: absolute;
+  left: 2px;
+  top: 0;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.depot-controle strong {
+  display: block;
+  font-size: 12.5px;
+}
+
+.depot-controle span {
+  color: var(--doux);
+}
+
+.depot-aide {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.depot-aide summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.depot-aide p {
+  margin: 4px 0 0;
+  color: var(--doux);
+  line-height: 1.4;
+}
+
+.depot-suite {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--doux);
+}
+
+.depot-plus {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* Boutons d'une fenêtre de question : sous la zone qui défile, toujours visibles. */
+.modale > .modale-pied.fixe {
+  margin: 0;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--bord);
+}

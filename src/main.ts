@@ -4,7 +4,7 @@ import { maquettes } from "./registre";
 import "./theme";
 import { recadrer } from "./maquettes";
 import { attendreSession } from "./nuage/compte";
-import { demanderDepot, demarrerNuage, deposer } from "./nuage/projets";
+import { demanderDepot, demarrerNuage, deposer, suisCreateur } from "./nuage/projets";
 import "./fiche";
 import "./pivot";
 import "./navigation";
@@ -36,7 +36,10 @@ const depot = el("depot");
 const aide = el("aide");
 
 el("btn-ajouter").addEventListener("click", () => {
-  if (demanderDepot()) champFichier.click();
+  if (!demanderDepot()) return;
+  // Plusieurs fichiers d'un coup : réservé au créateur du projet.
+  champFichier.multiple = suisCreateur();
+  champFichier.click();
 });
 el("btn-recadrer").addEventListener("click", () => void recadrer());
 

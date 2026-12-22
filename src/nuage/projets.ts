@@ -1,4 +1,5 @@
 // Projet dans le cloud : maquettes déposées, personnes invitées, compte, panneau admin.
+import * as THREE from "three";
 import { basculerTheme, themeActuel } from "../theme";
 import {
   deplacementsModifies,
@@ -205,6 +206,8 @@ function messageErreur(e: { message?: string; code?: string; statut?: number } |
   const m = e?.message ?? "";
   if (m.includes("LIMITE_PROJETS")) return `Vous avez déjà ${PROJETS_MAX} projets : c'est le maximum par compte.`;
   if (m.includes("LIMITE_MAQUETTES")) return `Le projet a déjà ${MAQUETTES_MAX} maquettes (maximum).`;
+  if (m.includes("LIMITE_DEPOTS_HEURE")) return `vous avez déjà déposé ${DEPOTS_HEURE} maquettes en une heure : réessayez un peu plus tard, ou demandez au créateur du projet`;
+  if (m.includes("LIMITE_DEPOTS_JOUR")) return `vous avez déjà déposé ${DEPOTS_JOUR} maquettes en 24 h : réessayez demain, ou demandez au créateur du projet`;
   if (e?.code === "23505") return "Une maquette porte déjà ce nom dans le projet.";
   if (e?.statut === 413 || /maximum allowed size|payload too large/i.test(m) || m.includes("TAILLE_MAX"))
     return etat.admin
@@ -610,10 +613,166 @@ export function demanderDepot() {
     alerte(`Le projet a déjà ${MAQUETTES_MAX} maquettes (maximum). Supprimez-en une dans « Projet ».`);
     return false;
   }
+  // Limite de cadence annoncée avant de choisir le fichier, pas après.
+  const cadence = cadenceDepassee();
+  if (cadence) {
+    alerte(cadence, 9000);
+    return false;
+  }
   return true;
 }
 
 let depotEnCours = false;
+
+// Cadence des dépôts d'une personne invitée (le serveur applique la même règle) : une maquette
+// à la fois, 3 par heure, 8 par 24 h. Le créateur du projet n'est pas limité.
+const DEPOTS_HEURE = 3;
+const DEPOTS_JOUR = 8;
+function cadenceDepassee() {
+  if (createur() || etat.admin) return "";
+  const miens = [...etat.versions.values()].flat().filter((f) => f.depose_par === etat.moi?.id).map((f) => Date.now() - new Date(f.cree_le).getTime());
+  if (miens.filter((t) => t < 3_600_000).length >= DEPOTS_HEURE) {
+    const attendre = Math.ceil((3_600_000 - Math.max(...miens.filter((t) => t < 3_600_000))) / 60_000);
+    return `Vous avez déjà déposé ${DEPOTS_HEURE} maquettes en une heure. Prochain dépôt possible dans ${attendre} min, ou demandez au créateur du projet.`;
+  }
+  if (miens.filter((t) => t < 86_400_000).length >= DEPOTS_JOUR) return `Vous avez déjà déposé ${DEPOTS_JOUR} maquettes en 24 h. Réessayez demain, ou demandez au créateur du projet.`;
+  return "";
+}
+
+/** Fenêtre à deux boutons avec un contenu libre ; fermer la fenêtre vaut « Annuler ». */
+function demander(titre: string, contenu: HTMLElement[], action: string, large = false): Promise<boolean> {
+  return new Promise((ok) => {
+    const corps = ouvrirFenetre(titre, large);
+    let fini = false;
+    const finir = (v: boolean) => {
+      if (fini) return;
+      fini = true;
+      window.removeEventListener("keydown", clavier, true);
+      fond.removeEventListener("click", dehors);
+      fermer();
+      ok(v);
+    };
+    const clavier = (e: KeyboardEvent) => {
+      if (e.key === "Escape") finir(false);
+    };
+    // Un clic à côté de la fenêtre vaut aussi « Annuler » (sinon la suite attendrait pour toujours).
+    const dehors = (e: MouseEvent) => {
+      if (e.target === fond) finir(false);
+    };
+    window.addEventListener("keydown", clavier, true);
+    fond.addEventListener("click", dehors);
+    modale.querySelector(".modale-entete .fermer")?.addEventListener("click", () => finir(false));
+    // Boutons hors de la zone qui défile : toujours visibles, même sur un petit téléphone.
+    const pied = cree("div", "modale-pied confirmer fixe");
+    const principal = bouton("btn principal", action, () => finir(true));
+    pied.append(bouton("btn", "Annuler", () => finir(false)), principal);
+    corps.append(...contenu);
+    modale.append(pied);
+    principal.focus({ preventScroll: true });
+    corps.scrollTop = 0;
+  });
+}
+
+const CLE_RAPPEL = "nexbim-rappel-depot-vu";
+/**
+ * Rappel avant un dépôt : ce qu'une maquette doit respecter pour bien se superposer aux autres.
+ * Affiché à chaque dépôt tant qu'on n'a pas coché « Ne plus afficher ».
+ */
+async function rappelDepot(fichiers: File[], cible: Cible) {
+  let vu = false;
+  try {
+    vu = localStorage.getItem(CLE_RAPPEL) === "1";
+  } catch {
+    // Rappel affiché.
+  }
+  const version = cible.version;
+  const dossier = cible.dossier ? etat.dossiers.find((d) => d.id === cible.dossier) : undefined;
+  // Première maquette du projet : rien à quoi se superposer, c'est elle qui fixe le repère.
+  const premiere = !version && etat.fichiers.length === 0;
+  const resume = cree("div", "depot-resume");
+  for (const f of fichiers) {
+    const l = cree("div", "depot-fichier");
+    l.append(cree("strong", "", f.name), cree("span", "", taille(f.size)));
+    resume.append(l);
+  }
+  resume.append(
+    cree(
+      "p",
+      "depot-destination",
+      version
+        ? `Nouvelle version de « ${nomLocal(version.nom)} » (même lot, même phase) : elle la remplace pour tout le monde ; l'ancienne reste consultable.`
+        : `Nouvelle maquette${dossier ? `, dans le dossier « ${dossier.nom} »` : ", non classée"}.${premiere ? "" : " Pour mettre à jour une maquette existante : Annuler, puis « Projet » → bouton « Version » de cette maquette."}`,
+    ),
+  );
+  if (vu)
+    return demander(
+      version ? "Déposer cette version ?" : "Déposer cette maquette ?",
+      [resume, cree("p", "depot-suite", premiere ? "Rappel : géoréférencée, elle fixe le repère du projet." : "Rappel : géoréférencée, même repère et mêmes unités que le projet.")],
+      "Déposer",
+    );
+
+  const point = (titre: string, detail: string) => {
+    const li = cree("li");
+    li.append(cree("strong", "", titre), cree("span", "", detail));
+    return li;
+  };
+  const liste = cree("ul", "depot-controle");
+  liste.append(
+    premiere
+      ? point("Maquette géoréférencée", "Exportez-la en coordonnées partagées (point de topographie) : tous les lots suivants devront utiliser le même repère.")
+      : point("Maquette géoréférencée, même repère que le projet", "Même origine, même orientation et même altitude que les autres lots (coordonnées partagées / point de topographie). Sinon elle apparaîtra décalée, parfois à des kilomètres."),
+    point(premiere ? "Unités du projet" : "Mêmes unités que les autres lots", "Laissez l'unité du projet (m ou mm) à l'export, sans facteur d'échelle."),
+    point("Un lot par fichier, allégé", "Structure, CVC, électricité… séparés, sans mobilier de présentation ni maquettes liées : elle s'ouvrira plus vite sur chantier."),
+  );
+  const revit = cree("details", "depot-aide");
+  revit.append(
+    cree("summary", "", "Où régler les coordonnées à l'export ?"),
+    cree("p", "", "Revit : Fichier → Exporter → IFC → Modifier la configuration → « Base de coordonnées » : Coordonnées partagées. Dans les autres logiciels, choisissez l'option équivalente (point de topographie, coordonnées du site) et gardez la même pour tous les lots."),
+  );
+  const plus = cree("label", "depot-plus");
+  const coche = cree("input");
+  coche.type = "checkbox";
+  plus.append(coche, cree("span", "", "Raccourcir ce rappel sur cet appareil"));
+  const suite = cree("p", "depot-suite", "NexBim signale ensuite les écarts flagrants (maquette très loin ou échelle aberrante) ; les petits décalages restent à vérifier à l'œil.");
+  const ok = await demander(
+    "Avant de déposer",
+    [resume, cree("p", "depot-titre", premiere ? "Cette première maquette fixe le repère du projet :" : "Pour qu'elle se superpose aux autres, vérifiez :"), liste, revit, ...(premiere ? [] : [suite]), plus],
+    "J'ai vérifié, déposer",
+    true,
+  );
+  if (ok && coche.checked) {
+    try {
+      localStorage.setItem(CLE_RAPPEL, "1");
+    } catch {
+      // Rappel affiché la prochaine fois.
+    }
+  }
+  return ok;
+}
+
+/**
+ * Contrôle d'une maquette tout juste lue, avant l'envoi : est-elle à la bonne place et à la bonne
+ * échelle par rapport aux autres ? Renvoie le problème constaté, ou une chaîne vide.
+ */
+function controlePlacement(local: string) {
+  const m = affichees.get(local);
+  if (!m || m.modele.box.isEmpty()) return "";
+  const boite = m.modele.box;
+  const t = boite.getSize(new THREE.Vector3());
+  const plusGrand = Math.max(t.x, t.y, t.z);
+  if (plusGrand > 5000) return `Elle mesure ${Math.round(plusGrand / 100) / 10} km de long : les unités du fichier sont peut-être fausses (millimètres lus comme des mètres).`;
+  if (plusGrand < 0.5) return `Elle mesure ${Math.round(plusGrand * 100)} cm : les unités du fichier sont peut-être fausses (mètres lus comme des millimètres).`;
+  const autres = new THREE.Box3();
+  for (const [id, a] of affichees) if (id !== local && !a.exemple && !a.modele.box.isEmpty()) autres.union(a.modele.box);
+  if (autres.isEmpty()) return "";
+  const ecart = boite.distanceToPoint(autres.clampPoint(boite.getCenter(new THREE.Vector3()), new THREE.Vector3()));
+  const repere = Math.max(50, autres.getSize(new THREE.Vector3()).length());
+  if (ecart > repere) {
+    const d = ecart >= 1000 ? `${Math.round(ecart / 100) / 10} km` : `${Math.round(ecart)} m`;
+    return `Elle se trouve à ${d} des autres maquettes : elle n'est sans doute pas exportée dans le même repère que le projet.`;
+  }
+  return "";
+}
 
 /** Où va le dépôt : dans un dossier, ou comme nouvelle version d'une maquette. */
 type Cible = { dossier?: string | null; version?: Fichier };
@@ -633,8 +792,14 @@ champCible.addEventListener("change", () => {
 });
 function choisirFichier(cible: Cible) {
   if (!cible.version && !demanderDepot()) return;
+  const cadence = cible.version ? cadenceDepassee() : "";
+  if (cadence) {
+    alerte(cadence, 9000);
+    return;
+  }
   cibleEnAttente = cible;
-  champCible.multiple = !cible.version;
+  // Plusieurs fichiers d'un coup : réservé au créateur du projet.
+  champCible.multiple = !cible.version && createur();
   fermer();
   champCible.click();
 }
@@ -661,7 +826,7 @@ export async function deposer(fichiers: File[], cible: Cible = {}) {
     const plafond = etat.plafond;
     if (f.size > plafond) refus.push(`« ${f.name} » dépasse ${taille(plafond)} (${taille(f.size)})`);
     else if (f.size === 0) refus.push(`« ${f.name} » est vide`);
-    else if (pris.has(cle)) refus.push(`« ${f.name} » existe déjà dans le projet`);
+    else if (pris.has(cle)) refus.push(`« ${f.name} » existe déjà : pour la mettre à jour, « Projet » → bouton « Version » de cette maquette`);
     else if (!remplacee && etat.fichiers.length + retenus.length >= MAQUETTES_MAX)
       refus.push(`« ${f.name} » : maximum de ${MAQUETTES_MAX} maquettes atteint`);
     else {
@@ -673,6 +838,17 @@ export async function deposer(fichiers: File[], cible: Cible = {}) {
     alerte(refus.join(" · "), 9000);
     return;
   }
+  // Personnes invitées : une maquette à la fois, et pas plus de quelques dépôts par heure.
+  if (!createur() && retenus.length > 1) {
+    alerte(`Déposez une maquette à la fois (${retenus.length} fichiers choisis). Seul le créateur du projet peut en déposer plusieurs d'un coup.`, 8000);
+    return;
+  }
+  const cadence = cadenceDepassee();
+  if (cadence) {
+    alerte(cadence, 9000);
+    return;
+  }
+  if (!(await rappelDepot(retenus, cible))) return;
 
   if (chargementOccupe()) {
     alerte("Une maquette est en cours de chargement : attendez la fin, puis redéposez le fichier.");
@@ -691,6 +867,24 @@ export async function deposer(fichiers: File[], cible: Cible = {}) {
       if (!lus.has(local)) {
         refus.push(`« ${f.name} » n'a pas pu être lue (IFC illisible ou trop lourd pour ce navigateur)`);
         continue;
+      }
+      // Maquette lue : avant de l'envoyer, on vérifie qu'elle tombe au bon endroit.
+      const souci = remplacee && calageDe(nomLocal(remplacee.nom)) ? "" : controlePlacement(local);
+      if (souci) {
+        attente(null);
+        const envoyer = await demander(
+          "Cette maquette semble mal placée",
+          [
+            cree("p", "modale-texte", `« ${local} » : ${souci}`),
+            cree("p", "modale-texte", `Le mieux : annuler, corriger l'export (coordonnées partagées, unités) et la redéposer. Si vous la déposez quand même, ${createur() ? "vous pourrez" : "le créateur du projet pourra"} la recaler avec « Caler… ».`),
+          ],
+          "Déposer quand même",
+        );
+        if (!envoyer) {
+          refus.push(`« ${f.name} » : dépôt annulé (maquette mal placée)`);
+          await retirer(local);
+          continue;
+        }
       }
       // On envoie l'IFC compressé et sa version convertie, qui s'ouvrira sans conversion.
       const base = `${projet.id}/${crypto.randomUUID()}`;

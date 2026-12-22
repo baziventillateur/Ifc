@@ -265,7 +265,8 @@ function aideDeblocage() {
 // Notification reçue alors que NexBim est à l'écran : on l'affiche dans l'appli.
 navigator.serviceWorker?.addEventListener("message", (e) => {
   const d = (e.data ?? {}) as { nexbimNotif?: boolean; titre?: string; texte?: string };
-  if (d.nexbimNotif && d.titre) alerte(d.texte ? `${d.titre} · ${d.texte}` : d.titre, 5000);
+  // Cloche affichée : c'est elle qui annonce l'arrivée (avec son bouton « Voir »).
+  if (d.nexbimNotif && d.titre && document.getElementById("btn-cloche")?.hidden !== false) alerte(d.texte ? `${d.titre} · ${d.texte}` : d.titre, 5000);
 });
 
 // --- Présence ---------------------------------------------------------------------------------

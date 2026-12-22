@@ -18,6 +18,7 @@ import "./selection";
 import "./menu-selection";
 import "./outils/coupe";
 import "./outils/vues";
+import "./nuage/cloche";
 import "./outils/mesure";
 import "./outils/filtres";
 import "./outils/recherche";

@@ -323,7 +323,7 @@ deplacementsModifies.on(() => {
   minuterieModifs = window.setTimeout(() => void enregistrerModifications(), 900);
 });
 
-async function ouvrirProjet(projet: Projet | null) {
+async function ouvrirProjet(projet: Projet | null, apresDetails?: () => void) {
   versionsChargees.clear();
   modifsPretes = false;
   window.clearTimeout(minuterieModifs);
@@ -336,6 +336,8 @@ async function ouvrirProjet(projet: Projet | null) {
     // Mémoire locale indisponible.
   }
   await chargerDetails();
+  // La liste du projet est connue : on peut déjà l'afficher, sans attendre la 3D.
+  apresDetails?.();
   if (etat.fichiers.length === 0) {
     await chargerExemple();
   } else {
@@ -473,7 +475,7 @@ definirInfosCalques(infoCalque);
 // Nouvelle version déposée par quelqu'un pendant que NexBim est ouvert : l'étiquette « Pas à
 // jour » apparaît d'elle-même (vérification légère toutes les deux minutes, écran allumé).
 let derniereVerif = 0;
-async function verifierVersions() {
+async function verifierVersions(silencieux = false) {
   const projet = etat.courant;
   if (!projet || document.visibilityState !== "visible" || depotEnCours || Date.now() - derniereVerif < 30_000) return;
   derniereVerif = Date.now();
@@ -483,7 +485,7 @@ async function verifierVersions() {
   await chargerDetails();
   redessinerCalques();
   const nouvelles = [...versionsChargees.keys()].filter((nom) => infoCalque(nom)?.pasAJour && !avant.has(nom));
-  if (nouvelles.length) alerte(`Nouvelle version de « ${nouvelles[0]} »${nouvelles.length > 1 ? ` et de ${nouvelles.length - 1} autre(s)` : ""} : touchez « Pas à jour » dans la liste des maquettes pour l'afficher.`, 9000);
+  if (nouvelles.length && !silencieux) alerte(`Nouvelle version de « ${nouvelles[0]} »${nouvelles.length > 1 ? ` et de ${nouvelles.length - 1} autre(s)` : ""} : touchez « Pas à jour » dans la liste des maquettes pour l'afficher.`, 9000);
   if (!fond.hidden && modale.classList.contains("projet")) redessiner();
 }
 window.setInterval(() => void verifierVersions(), 120_000);
@@ -544,6 +546,101 @@ export const nomProjetCourant = () => etat.courant?.nom ?? "";
 
 /** Administrateur connecté (fonctions en essai, réservées pour l'instant). */
 export const estAdmin = () => etat.admin;
+
+// --- Cloche : ouvrir ce que désigne une notification ------------------------------------------
+
+/**
+ * Tient les maquettes du projet affiché à jour dès que la cloche s'ouvre ou qu'une notification
+ * arrive : au clic, la fenêtre « Projet » s'affiche aussitôt, déjà à jour.
+ */
+export function prechargerPourCloche() {
+  derniereVerif = 0;
+  void verifierVersions(true);
+}
+
+/** Met en avant la ligne d'une maquette dans la fenêtre « Projet ». */
+function montrerMaquette(serie: string, defiler: boolean) {
+  const ligne = [...modale.querySelectorAll<HTMLElement>(".pj-maq")].find((l) => l.dataset.serie === serie);
+  if (!ligne) return;
+  if (defiler) ligne.scrollIntoView({ block: "center" });
+  ligne.classList.add("pj-signalee");
+  window.setTimeout(() => ligne.classList.remove("pj-signalee"), 4000);
+}
+
+/**
+ * Ouvre le projet d'une notification sur ses maquettes ; « series » : les maquettes à montrer.
+ * La fenêtre s'affiche tout de suite avec ce qu'on a, puis se met à jour.
+ */
+export async function ouvrirDepuisCloche(projetId: string | null, info: string, series: string[] = []) {
+  let p = etat.projets.find((x) => x.id === projetId);
+  if (!p) {
+    // Projet partagé à l'instant, ou liste pas encore lue : on vérifie avant de conclure.
+    await chargerProjets().catch(() => undefined);
+    p = etat.projets.find((x) => x.id === projetId);
+  }
+  if (!p) {
+    alerte("Ce projet n'est plus accessible depuis votre compte.");
+    return;
+  }
+  const cible = p;
+  const ouverte = () => !fond.hidden && modale.classList.contains("projet") && etat.courant?.id === cible.id;
+  const afficher = (aJour: boolean) => {
+    const trouvees = series.map((s) => etat.fichiers.find((x) => x.serie === s)).filter((f): f is Fichier => !!f);
+    if (trouvees.length) {
+      // Les lignes doivent être visibles : dossiers dépliés, liste entière, pas de filtre.
+      for (const f of trouvees)
+        for (let d = etat.dossiers.find((x) => x.id === f.dossier_id); d; d = etat.dossiers.find((x) => x.id === d!.parent_id)) vuePanneau.dossiersFermes.delete(d.id);
+      vuePanneau.toutesMaquettes = true;
+      vuePanneau.filtre = "";
+      vuePanneau.repliee = false;
+    }
+    // Ce que la personne veut faire en arrivant : voir la maquette dans la 3D.
+    let action: { libelle: string; faire: () => void } | undefined;
+    if (series.length === 1 && trouvees.length === 1) {
+      const f = trouvees[0];
+      const chargee = [...versionsChargees].find(([nom]) => serieChargee(nom) === f.serie);
+      if (!chargee || chargee[1] !== f.id)
+        action = {
+          libelle: chargee ? "Mettre à jour la vue" : "Afficher dans la 3D",
+          faire: () => {
+            fermer();
+            void actualiser(f.serie);
+          },
+        };
+    }
+    const manque = aJour && trouvees.length < series.length;
+    const suite = !manque ? "" : series.length === 1 ? " — cette maquette n'est plus dans le projet." : " — certaines de ces maquettes ne sont plus dans le projet.";
+    ouvrirPanneau(info + suite, "maquettes", action);
+    trouvees.forEach((f, i) => montrerMaquette(f.serie, i === 0));
+    return trouvees.length === series.length;
+  };
+
+  if (etat.courant?.id !== cible.id) {
+    if (depotEnCours || chargementOccupe()) {
+      alerte("Un chargement est en cours : rouvrez la notification dans un instant.");
+      return;
+    }
+    // Changer de projet remplace la vue 3D : on le dit avant.
+    if (etat.courant && versionsChargees.size > 0) {
+      const d = cree("p", "modale-texte", `La vue actuelle (« ${etat.courant.nom} ») sera remplacée par ce projet.`);
+      if (!(await demander(`Ouvrir « ${cible.nom} » ?`, [d], "Ouvrir"))) return;
+    } else alerte(`Ouverture de « ${cible.nom} »…`, 3000);
+    await ouvrirProjet(cible, () => afficher(true));
+    if (ouverte() && !modale.querySelector(".modale-info")) afficher(true);
+    return;
+  }
+  if (!afficher(false)) {
+    // La maquette vient peut-être d'arriver : on relit, puis on la montre (ou on dit qu'elle n'y est plus).
+    await chargerDetails();
+    redessinerCalques();
+    if (ouverte()) afficher(true);
+    return;
+  }
+  // Vérification en arrière-plan ; si elle redessine la fenêtre, on remet le message et les lignes.
+  derniereVerif = 0;
+  await verifierVersions(true);
+  if (ouverte() && !modale.querySelector(".modale-info")) afficher(true);
+}
 
 /**
  * Hauteur de la vue en visite à la première personne : celle du téléphone tenu en main,
@@ -1102,11 +1199,18 @@ function changerDeProjet(p: Projet, message?: string) {
   void ouvrirProjet(p).then(() => message && alerte(message, 4500));
 }
 
-function ouvrirPanneau(info = "", onglet?: Onglet) {
+function ouvrirPanneau(info = "", onglet?: Onglet, action?: { libelle: string; faire: () => void }) {
   if (onglet) vuePanneau.onglet = onglet;
   const corps = ouvrirFenetre("Projet");
   modale.classList.add("projet");
-  if (info) corps.append(cree("p", "modale-info", info));
+  if (info) {
+    const rappel = cree("p", "modale-info", info);
+    if (action) {
+      rappel.classList.add("avec-action");
+      rappel.append(bouton("btn principal", action.libelle, action.faire));
+    }
+    corps.append(rappel);
+  }
   const projet = etat.courant;
   corps.append(enteteProjet(projet));
   if (!projet || vuePanneau.projetsOuverts) corps.append(menuProjets());
@@ -1715,6 +1819,7 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
   const ouverte = vuePanneau.details.has(f.id);
   const versions = versionsDe(f);
   const rang = cree("div", "pj-ligne pj-maq" + (ouverte ? " ouverte" : ""));
+  rang.dataset.serie = f.serie;
   const tete = cree("div", "pj-ligne-tete");
   const deplier = bouton("pj-deplier", "", () => {
     if (ouverte) vuePanneau.details.delete(f.id);

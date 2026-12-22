@@ -43,6 +43,7 @@ import {
   selectionModifiee,
 } from "./apparence";
 import { fermerFiche } from "./fiche";
+import { calageDe, demarrerCalage, peutCaler } from "./calage";
 import { oublierIndex } from "./index-elements";
 import { demanderPersistance, ecrire, effacer, lire, lireTout } from "./stockage";
 
@@ -290,6 +291,37 @@ function dessinerCalques() {
 }
 
 changement.on(dessinerCalques);
+
+// « Caler… » au pied de la liste : là où l'on voit qu'une maquette est mal placée.
+const lienCaler = bouton("lien", "Caler…", () => {
+  const liste = [...maquettes.values()];
+  if (liste.length < 2) return;
+  const menu = cree("div", "menu-compte menu-coupe");
+  menu.append(cree("div", "menu-titre", "Quelle maquette est mal placée ?"));
+  const fermer = () => {
+    menu.remove();
+    document.removeEventListener("pointerdown", dehors, true);
+  };
+  const dehors = (e: Event) => {
+    if (!menu.contains(e.target as Node)) fermer();
+  };
+  for (const m of liste)
+    menu.append(
+      bouton("menu-compte-item", (calageDe(m.id) ? "↻ " : "") + m.id, () => {
+        fermer();
+        demarrerCalage(m.id);
+      }, calageDe(m.id) ? "Déjà calée : refaire son calage" : "Caler cette maquette sur les autres"),
+    );
+  document.body.append(menu);
+  const r = lienCaler.getBoundingClientRect();
+  const t = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(Math.max(6, r.left), window.innerWidth - t.width - 6)}px`;
+  menu.style.top = `${Math.min(r.bottom + 4, window.innerHeight - t.height - 6)}px`;
+  setTimeout(() => document.addEventListener("pointerdown", dehors, true), 0);
+}, "Une maquette est décalée ou mal orientée par rapport aux autres : la replacer en désignant un ou deux points communs");
+lienCaler.hidden = true;
+calquesPied.append(lienCaler);
+changement.on(() => (lienCaler.hidden = !peutCaler()));
 
 // Ligne « Locaux (volumes) » sous les maquettes : même œil que pour une maquette, il affiche
 // ou masque d'un coup tous les locaux (IfcSpace), sans toucher aux éléments.

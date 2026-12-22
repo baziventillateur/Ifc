@@ -8,6 +8,7 @@ import {
 } from "../deplacements";
 import type { User } from "@supabase/supabase-js";
 import { blocReglagesPas } from "../reglages-app";
+import { appliquerCalages, calageDe, chargerCalages, demarrerCalage, retirerCalage, texteCalage } from "../calage";
 import { alerte, attente, bouton, cree, el, icone, Signal } from "../noyau";
 import { detecterLot, maquettes as affichees } from "../registre";
 import {
@@ -341,6 +342,7 @@ async function ouvrirProjet(projet: Projet | null) {
     for (const f of liste) if (affichees.has(nomLocal(f.nom))) versionsChargees.set(nomLocal(f.nom), f.id);
   }
   await chargerModifications().catch((e) => console.error("Modifications du projet", e));
+  await chargerCalages(etat.courant && etat.fichiers.length > 0 ? etat.courant.id : null, serieChargee, createur()).catch((e) => console.error("Calages du projet", e));
   majBandeau();
   redessinerCalques();
   projetCharge.emit(etat.courant && etat.fichiers.length > 0 ? etat.courant.id : null);
@@ -415,6 +417,7 @@ async function appliquerChoix() {
     await ouvrirDepuisNuage(manque.map(versNuage), !essai);
     for (const f of manque) if (affichees.has(nomLocal(f.nom))) versionsChargees.set(nomLocal(f.nom), f.id);
     await chargerModifications().catch((e) => console.error("Modifications du projet", e));
+    await appliquerCalages();
   }
   majBandeau();
   redessinerCalques();
@@ -427,6 +430,17 @@ async function actualiser(serie: string) {
   await enregistrerChoix({ ...(etat.choix ?? {}), [serie]: actuelle.id });
   await appliquerChoix();
   alerte(`« ${nomLocal(actuelle.nom)} » est à jour (version ${numeroDe(actuelle)}).`, 3500);
+}
+
+/** Série (toutes versions confondues) de la maquette chargée sous ce nom. */
+function serieChargee(nom: string) {
+  const id = versionsChargees.get(nom);
+  if (!id) return null;
+  for (const versions of etat.versions.values()) {
+    const f = versions.find((v) => v.id === id);
+    if (f) return f.serie;
+  }
+  return null;
 }
 
 /** Dossier et fraîcheur d'une maquette de la liste de gauche. */
@@ -1685,6 +1699,26 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
         if (versions.length > 1)
           det.append(cree("small", "pj-ranger-aide", `Déplace les ${versions.length} versions. Un seul fichier mal rangé ? Utilisez « Détacher » sur sa ligne.`));
       }
+      // Maquette mal géoréférencée : on la cale sur une autre, en désignant des points communs.
+      const cale = calageDe(nomLocal(f.nom));
+      const caler = cree("div", "pj-calage");
+      caler.append(
+        bouton("lien", cale ? "Refaire le calage…" : "Caler la maquette…", () => {
+          if (!m) return alerte("Cochez d'abord cette maquette pour la charger, puis lancez le calage.", 4500);
+          fermer();
+          demarrerCalage(nomLocal(f.nom));
+        }, "Maquette décalée ou mal orientée par rapport aux autres : la replacer en désignant un ou deux points communs"),
+      );
+      if (cale) {
+        caler.append(
+          cree("small", "", `Calée : ${texteCalage(cale, nomLocal(f.nom))}.`),
+          bouton("lien", "Retirer le calage", async () => {
+            await retirerCalage(nomLocal(f.nom));
+            redessiner();
+          }, "La maquette retrouve la place donnée par son fichier"),
+        );
+      }
+      det.append(caler);
       actions.append(bouton("lien danger", "Supprimer", () => void mettreALaCorbeille(f)));
       det.append(actions);
     }

@@ -11,6 +11,7 @@
 // Tout est dessiné par-dessus l'image (SVG) : visible à travers les murs, net à tout zoom.
 import { completerTir, decalageDe } from "../deplacements";
 import { maquettes } from "../registre";
+import { calageModifie } from "../calage";
 import { jouerBruitage } from "../sons";
 import * as THREE from "three";
 import * as FRAGS from "@thatopen/fragments";
@@ -563,6 +564,8 @@ async function viserMesure(e: { clientX: number; clientY: number; pointerType?: 
 
 /** Triangles d'un élément dans le repère de la scène (gardés pour les survols suivants). */
 const geometries = new Map<string, Promise<{ points: number[]; normales: THREE.Vector3[] } | null>>();
+// Une maquette recalée change de place : ses triangles gardés ne valent plus.
+calageModifie.on(() => geometries.clear());
 
 function trianglesMonde(mid: string, id: number) {
   const cle = `${mid}:${id}`;

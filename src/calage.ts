@@ -3,10 +3,10 @@
 // un déplacement, et avec deux points une rotation autour de la verticale. Le calage est appliqué
 // à l'affichage (le fichier IFC n'est pas modifié), enregistré sur le projet par série : il vaut
 // pour toutes les versions de la maquette et pour toutes les personnes du projet.
+import { ACCROCHE_PX, oublierAccroches, versFenetre, viserAccroche } from "./accroche";
 import * as THREE from "three";
 import * as FRAGS from "@thatopen/fragments";
-import { alerte, bouton, cadrer, cree, fragments, lanceur, monde, nombre, rafraichir, Signal } from "./noyau";
-import { completerTir } from "./deplacements";
+import { alerte, bouton, cadrer, cree, fragments, monde, nombre, rafraichir, Signal } from "./noyau";
 import { oublierIndex } from "./index-elements";
 import { changement, maquettes, type Maquette } from "./registre";
 import { nuage } from "./nuage/client";
@@ -20,6 +20,8 @@ const origines = new WeakMap<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quater
 const appliques = new WeakMap<THREE.Object3D, string>();
 /** Émis quand une maquette a changé de place (les géométries gardées en mémoire sont à refaire). */
 export const calageModifie = new Signal();
+calageModifie.on(oublierAccroches);
+changement.on(oublierAccroches);
 
 let projet: string | null = null;
 let createur = false;
@@ -148,17 +150,11 @@ type Paire = { a: THREE.Vector3; b?: THREE.Vector3 };
 let arreter: (() => void) | null = null;
 
 /** Point visé, accroché aux sommets et aux arêtes (le calage se joue au centimètre). */
-async function viser(e: { clientX: number; clientY: number }) {
-  const r = monde.renderer!.three.domElement.getBoundingClientRect();
-  const position = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  const hit: any = completerTir(
-    await lanceur.castRay({ position, items: [], snappingClasses: [FRAGS.SnappingClass.POINT, FRAGS.SnappingClass.LINE, FRAGS.SnappingClass.FACE] } as any),
-    position,
-  );
-  if (!hit?.point) return null;
-  const classe = hit.snappingClass;
-  const genre: "sommet" | "arete" | "face" = classe === FRAGS.SnappingClass.POINT ? "sommet" : classe === FRAGS.SnappingClass.LINE ? "arete" : "face";
-  return { point: hit.point.clone() as THREE.Vector3, genre };
+async function viser(e: { clientX: number; clientY: number; pointerType?: string }, autour: boolean) {
+  const v = await viserAccroche(e, autour);
+  if (!v) return null;
+  const genre: "sommet" | "arete" | "face" = v.classe === FRAGS.SnappingClass.POINT ? "sommet" : v.classe === FRAGS.SnappingClass.LINE ? "arete" : "face";
+  return { point: v.point, genre };
 }
 
 /** Déplacement (et rotation avec deux paires) qui amène les points A sur les points B. */
@@ -336,21 +332,58 @@ export function demarrerCalage(nom: string) {
   const marqueur = cree("span", "calage-marqueur");
   marqueur.hidden = true;
   document.body.append(marqueur);
+  type Vise = NonNullable<Awaited<ReturnType<typeof viser>>>;
+  type Souris = { clientX: number; clientY: number; pointerType: string };
+  let vise: Vise | null = null;
   let survolEnCours = false;
-  const survol = (e: PointerEvent) => {
-    if (apercu || e.pointerType !== "mouse" || e.buttons || survolEnCours) return;
+  let souris: Souris | null = null;
+  let minuterieRepos = 0;
+  /** Replace le marqueur sur son point à chaque image : il reste collé quand la vue bouge. */
+  function placerMarqueur() {
+    const s = vise && !apercu ? versFenetre(vise.point) : null;
+    marqueur.hidden = !s;
+    if (!s || !vise) return;
+    marqueur.className = "calage-marqueur " + vise.genre;
+    // « translate » et non « transform » : le losange des arêtes tourne ainsi sur lui-même.
+    marqueur.style.translate = `${s.x}px ${s.y}px`;
+  }
+  monde.renderer!.onAfterUpdate.add(placerMarqueur);
+  /** Vise sous le pointeur ; s'il a bougé pendant le calcul, on recommence à sa nouvelle place. */
+  async function suivre(autour: boolean) {
+    if (survolEnCours) return;
     survolEnCours = true;
-    void viser(e)
-      .then((v) => {
-        marqueur.hidden = !v || !!apercu;
-        if (!v) return;
-        const c = v.point.clone().project(monde.camera.three);
-        const r = toile.getBoundingClientRect();
-        marqueur.className = "calage-marqueur " + v.genre;
-        marqueur.style.transform = `translate(${r.left + ((c.x + 1) / 2) * r.width}px, ${r.top + ((1 - c.y) / 2) * r.height}px)`;
-      })
-      .finally(() => (survolEnCours = false));
+    try {
+      let fait: Souris | null = null;
+      while (souris && souris !== fait && !apercu) {
+        fait = souris;
+        const v = await viser(fait, autour);
+        if (souris === fait) vise = v;
+      }
+      placerMarqueur();
+    } finally {
+      survolEnCours = false;
+    }
+  }
+  /** Pointeur arrêté (ou vue immobile après un zoom) : visée fine, y compris juste à côté. */
+  function auRepos() {
+    window.clearTimeout(minuterieRepos);
+    minuterieRepos = window.setTimeout(() => (survolEnCours ? auRepos() : void suivre(true)), 90);
+  }
+  const survol = (e: PointerEvent) => {
+    if (apercu || e.pointerType !== "mouse" || e.buttons) return;
+    souris = { clientX: e.clientX, clientY: e.clientY, pointerType: e.pointerType };
+    void suivre(false);
+    auRepos();
   };
+  const sortie = () => {
+    souris = vise = null;
+    placerMarqueur();
+  };
+  const vueBougee = () => {
+    if (souris) auRepos();
+  };
+  toile.addEventListener("pointerleave", sortie);
+  monde.camera.controls.addEventListener("update", vueBougee);
   toile.addEventListener("pointermove", survol);
 
   let appui: { x: number; y: number; id: number } | null = null;
@@ -361,15 +394,19 @@ export function demarrerCalage(nom: string) {
     if (apercu || !d || d.id !== e.pointerId || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     e.stopImmediatePropagation();
-    void viser(e).then(async (v) => {
+    // Le point pris est celui que montre le marqueur, s'il est bien sous le pointeur.
+    const s = vise && vise.genre !== "face" && e.pointerType === "mouse" ? versFenetre(vise.point) : null;
+    const montre = s && Math.hypot(s.x - e.clientX, s.y - e.clientY) <= ACCROCHE_PX.souris.sommet ? vise : null;
+    void (montre ? Promise.resolve(montre) : viser(e, true)).then(async (v) => {
       if (!v) return alerte("Visez un élément de la maquette.", 2500);
       // À la souris, le marqueur guide : on n'accepte qu'un angle ou une arête. Au doigt, on prévient.
       if (v.genre === "face") {
         if (!tactile) return alerte("Visez un angle ou une arête : le marqueur devient vert. Zoomez si besoin.", 3500);
         alerte("Point pris en pleine face : moins précis. « Reprendre ce point » pour viser un angle.", 4000);
       }
-      const p = v.point;
-      marqueur.hidden = true;
+      const p = v.point.clone();
+      vise = souris = null;
+      placerMarqueur();
       const derniere = paires[paires.length - 1];
       if (!derniere || derniere.b) {
         paires.push({ a: p });
@@ -396,6 +433,11 @@ export function demarrerCalage(nom: string) {
     toile.removeEventListener("pointerdown", bas, true);
     toile.removeEventListener("pointerup", haut, true);
     toile.removeEventListener("pointermove", survol);
+    toile.removeEventListener("pointerleave", sortie);
+    monde.camera.controls.removeEventListener("update", vueBougee);
+    monde.renderer!.onAfterUpdate.remove(placerMarqueur);
+    window.clearTimeout(minuterieRepos);
+    souris = null;
     marqueur.remove();
     document.body.classList.remove("calage-en-cours");
     window.removeEventListener("keydown", clavier, true);

@@ -71,6 +71,8 @@ export function basculerTouches() {
         [["C"], "Descendre"],
         [["Maj"], "Aller plus vite (à maintenir)"],
         [["O"], "Perspective ou vue orthogonale"],
+        [["1", "2", "3"], "Vue en perspective, dessus, dessous"],
+        [["4", "5", "6", "7"], "Façades : avant, arrière, gauche, droite"],
       ]),
     ),
     bloc(

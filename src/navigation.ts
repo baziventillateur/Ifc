@@ -55,7 +55,7 @@ function reglerBoutons() {
     // En visite orthogonale, la molette et le pincement agrandissent la vue sans bouger l'œil.
     const ortho = monde.camera.projection.current === "Orthographic";
     controles.mouseButtons.wheel = (ortho ? ACTION.ZOOM : ACTION.NONE) as never;
-    controles.touches.two = (ortho ? ACTION.TOUCH_ZOOM : ACTION.NONE) as never;
+    controles.touches.two = ACTION.NONE as never; // pincement en orthogonale : zoom-ortho.ts
     controles.touches.three = ACTION.NONE as never;
   }
 }
@@ -569,6 +569,7 @@ btnOeil?.addEventListener("click", () => definirOeil(!oeil));
 /** Entrée et sortie de la visite : la molette et les deux doigts reprennent leur rôle à la sortie. */
 export function definirVisite(actif: boolean) {
   visite = actif;
+  document.body.classList.toggle("en-visite", actif);
   annulerZoom();
   lieuChange();
   definirVueFixe(actif);
@@ -576,7 +577,7 @@ export function definirVisite(actif: boolean) {
   if (!actif) {
     const ortho = monde.camera.projection.current === "Orthographic";
     controles.mouseButtons.wheel = (ortho ? ACTION.ZOOM : ACTION.DOLLY) as never;
-    const pincer = (ortho ? ACTION.TOUCH_ZOOM_TRUCK : ACTION.TOUCH_DOLLY_TRUCK) as never;
+    const pincer = (ortho ? ACTION.NONE : ACTION.TOUCH_DOLLY_TRUCK) as never;
     controles.touches.two = pincer;
     controles.touches.three = pincer;
   }

@@ -2,6 +2,7 @@
 // Une vue retient tout ce qui fait l'écran : caméra, maquettes affichées ou masquées et leur
 // transparence, éléments masqués, isolés ou recolorés, filtres, coupes et cotes. Un clic la
 // remet ; « Mettre à jour » la remplace par ce qu'on voit. Les vues se rangent par groupes.
+import { oublierAncre } from "../zoom-ortho";
 import * as THREE from "three";
 import { alerte, bouton, cree, definirProjection, demanderConfirmation, estOrtho, monde, recentrerPivot } from "../noyau";
 import { changement, maquettes } from "../registre";
@@ -206,6 +207,7 @@ async function supprimer(v: Vue) {
 
 /** Remet la vue : l'affichage d'abord, puis la caméra. */
 async function appliquer(v: Vue) {
+  oublierAncre();
   if (visiteActive()) await quitterVisite();
   // Maquettes que la vue connaît mais qui ne sont plus ouvertes, et maquettes ouvertes depuis.
   const connues = new Set(((v.etat?.affichage as { vues?: [string, ...unknown[]][] } | undefined)?.vues ?? []).map((x) => x[0]));
@@ -264,7 +266,7 @@ function ouvrirMenu(ancre: HTMLElement, items: [string, () => void, string?][]) 
 
 enregistrerOutil(
   "vues",
-  "Vues",
+  "Mes vues",
   "Mes vues enregistrées",
   (section) => {
     const formulaire = cree("form", "vues-formulaire");

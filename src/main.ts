@@ -31,6 +31,8 @@ import "./outils/remarques";
 import "./outils/assistant";
 import "./outils/styles";
 import "./touches";
+import "./zoom-ortho";
+import "./points-de-vue";
 
 const champFichier = el<HTMLInputElement>("fichier");
 const depot = el("depot");

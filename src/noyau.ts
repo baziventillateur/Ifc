@@ -452,9 +452,9 @@ monde.camera.threeOrtho.far = 5000;
 monde.camera.projection.onChanged.add((cam: THREE.PerspectiveCamera | THREE.OrthographicCamera) => {
   for (const [, modele] of fragments.list) modele.useCamera(cam);
   const ortho = monde.camera.projection.current === "Orthographic";
-  // Au doigt, pincer agrandit la vue (zoom) au lieu d'avancer la caméra.
+  // Au doigt, pincer agrandit la vue autour du milieu des doigts : voir zoom-ortho.ts.
   const ACTION = (monde.camera.controls.constructor as unknown as { ACTION: Record<string, number> }).ACTION;
-  const pincer = (ortho ? ACTION.TOUCH_ZOOM_TRUCK : ACTION.TOUCH_DOLLY_TRUCK) as never;
+  const pincer = (ortho ? ACTION.NONE : ACTION.TOUCH_DOLLY_TRUCK) as never;
   monde.camera.controls.touches.two = pincer;
   monde.camera.controls.touches.three = pincer;
   // Les passes d'arêtes et d'ombrage gardaient l'ancienne caméra : image dédoublée.

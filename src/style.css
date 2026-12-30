@@ -10116,3 +10116,146 @@ div.pswp .pswp__counter {
     gap: 8px;
   }
 }
+
+/* --- Points de vue prédéfinis : bouton rond et barre d'icônes ------------------------ */
+.btn-vues {
+  appearance: none;
+  position: fixed;
+  z-index: 11;
+  right: 208px;
+  top: calc(var(--haut-barre) + var(--haut-outils) + 8px);
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--bord);
+  border-radius: 50%;
+  background: var(--panneau-plein);
+  color: var(--doux);
+  cursor: pointer;
+  padding: 0;
+}
+
+.btn-vues:hover,
+.btn-vues.actif {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.btn-vues.actif {
+  background: var(--accent-fond);
+}
+
+.btn-vues .plein,
+.vues-bouton .plein {
+  fill: currentColor;
+  fill-opacity: 0.22;
+  stroke: none;
+}
+
+.vues-barre {
+  position: fixed;
+  z-index: 12;
+  right: 8px;
+  top: calc(var(--haut-barre) + var(--haut-outils) + 50px);
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  max-width: calc(100vw - 16px);
+  padding: 4px;
+  border: 1px solid var(--bord);
+  border-radius: 12px;
+  background: var(--panneau-plein);
+  box-shadow: var(--ombre);
+}
+
+.vues-barre[hidden],
+.btn-vues[hidden] {
+  display: none;
+}
+
+.vues-bouton {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 56px;
+  padding: 6px 5px 5px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--texte);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.vues-bouton:hover {
+  background: var(--voile-2);
+}
+
+.vues-bouton.actif {
+  background: var(--accent-fond);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.vues-punaise {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  border: 0;
+  border-left: 1px solid var(--bord);
+  border-radius: 0 9px 9px 0;
+  background: transparent;
+  color: var(--doux);
+  cursor: pointer;
+}
+
+.vues-punaise:hover {
+  background: var(--voile-2);
+}
+
+.vues-punaise.actif {
+  color: var(--accent);
+}
+
+.vues-punaise.actif svg {
+  fill: currentColor;
+}
+
+.vues-bouton:focus-visible,
+.vues-punaise:focus-visible,
+.btn-vues:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (max-width: 419px) {
+  .btn-vues {
+    right: 48px;
+    top: calc(var(--haut-barre) + var(--haut-outils) + 50px);
+  }
+}
+
+@media (max-width: 500px) {
+  .vues-barre {
+    top: calc(var(--haut-barre) + var(--haut-outils) + 92px);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .vues-punaise {
+    width: auto;
+    border: 0;
+    border-radius: 9px;
+  }
+}
+
+body.en-visite .btn-vues,
+body.en-visite .vues-barre {
+  display: none;
+}

@@ -1,4 +1,5 @@
 // Chargement des maquettes (exemple, IFC, mémoire de l'appareil) et panneau « Maquettes ».
+import { oublierAncre } from "./zoom-ortho";
 import * as THREE from "three";
 import { jouerBruitage } from "./sons";
 import * as OBC from "@thatopen/components";
@@ -474,6 +475,7 @@ export async function recadrer() {
   const liste = visibles();
   if (liste.length === 0) return;
 
+  oublierAncre();
   recentrerPivot();
   // Sur l'exemple, on cadre le bâtiment plutôt que le terrain autour.
   const batiment = exempleAffiche() ? maquettes.get("Structure") : undefined;

@@ -6,6 +6,15 @@ import { SITE } from "./courriels/mise-en-page.ts";
 
 export const VALIDITE_JOURS = 30;
 
+/** Rôle et droits prévus pour la personne (colonnes de « invitations » et de « membres »). */
+export interface Acces {
+  role: "collaborateur" | "sous_traitant";
+  societe: string;
+  peut_telecharger: boolean;
+  peut_deposer: boolean;
+  dossiers: string[];
+}
+
 export interface Inviteur {
   id: string;
   email: string;
@@ -30,7 +39,7 @@ const nomAffiche = (i: Inviteur) => i.prenom.trim() || i.email;
  */
 export async function inviterParCourriel(
   service: SupabaseClient,
-  o: { projetId: string; projetNom: string; email: string; inviteur: Inviteur; langue?: string },
+  o: { projetId: string; projetNom: string; email: string; inviteur: Inviteur; langue?: string; acces?: Acces },
 ): Promise<{ enregistre: boolean; envoi: ResultatEnvoi }> {
   const jeton = nouveauJeton();
   const maintenant = new Date();
@@ -38,6 +47,8 @@ export async function inviterParCourriel(
     {
       projet_id: o.projetId,
       email: o.email,
+      // Sans droits précisés (renvoi de l'e-mail), ceux déjà choisis sont gardés.
+      ...(o.acces ?? {}),
       invite_par: o.inviteur.id,
       jeton_hash: await empreinte(jeton),
       envoye_le: maintenant.toISOString(),

@@ -5,7 +5,7 @@
 //   Inviter à nouveau la même adresse renvoie un nouveau lien.
 // Les textes des e-mails sont dans ../_partage/courriels/textes.ts.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { inviterParCourriel, prevenirAjout } from "../_partage/invitations.ts";
+import { type Acces, inviterParCourriel, prevenirAjout } from "../_partage/invitations.ts";
 
 const ENTETES = {
   "Access-Control-Allow-Origin": "*",
@@ -19,6 +19,31 @@ const PERSONNES_MAX = 20;
 const ENVOIS_JOUR = 40;
 /** Délai minimal avant de renvoyer la même invitation. */
 const RENVOI_SECONDES = 60;
+
+/** Droits choisis par le créateur ; les dossiers sont limités à ceux du projet. */
+async function lireAcces(brut: unknown, projetId: string): Promise<Acces | "SERVEUR" | "DOSSIERS" | undefined> {
+  if (!brut || typeof brut !== "object") return undefined;
+  const a = brut as Record<string, unknown>;
+  if (a.role !== "collaborateur" && a.role !== "sous_traitant") return undefined;
+  const st = a.role === "sous_traitant";
+  const deposer = !st || a.deposer === true;
+  let dossiers: string[] = [];
+  if (st && deposer && Array.isArray(a.dossiers)) {
+    const voulus = new Set(a.dossiers.map(String));
+    const { data, error } = await service.from("dossiers").select("id").eq("projet_id", projetId);
+    if (error) return "SERVEUR";
+    dossiers = (data ?? []).map((d) => d.id as string).filter((id) => voulus.has(id)).slice(0, 60);
+  }
+  // Un dépôt autorisé sans aucun dossier n'a pas de sens : on refuse plutôt que d'inviter à moitié.
+  if (st && deposer && dossiers.length === 0) return "DOSSIERS";
+  return {
+    role: a.role,
+    societe: String(a.societe ?? "").trim().slice(0, 80),
+    peut_telecharger: !st || a.telecharger === true,
+    peut_deposer: deposer,
+    dossiers,
+  };
+}
 
 const reponse = (corps: unknown, statut = 200) =>
   new Response(JSON.stringify(corps), { status: statut, headers: ENTETES });
@@ -37,7 +62,7 @@ Deno.serve(async (req: Request) => {
   if (!moi) return reponse({ erreur: "NON_CONNECTE" }, 401);
   const admin = (moi.email ?? "").toLowerCase() === ADMIN && !!moi.email_confirmed_at;
 
-  let entree: { projet?: string; email?: string; langue?: string };
+  let entree: { projet?: string; email?: string; langue?: string; acces?: unknown };
   try {
     entree = await req.json();
   } catch {
@@ -58,6 +83,9 @@ Deno.serve(async (req: Request) => {
   if (!projet || projet.proprietaire !== moi.id) return reponse({ erreur: "INTERDIT" }, 403);
   if (email === (moi.email ?? "").toLowerCase()) return reponse({ erreur: "SOI_MEME" }, 400);
 
+  const acces = await lireAcces(entree.acces, projetId);
+  if (acces === "SERVEUR") return reponse({ erreur: "SERVEUR" }, 500);
+  if (acces === "DOSSIERS") return reponse({ erreur: "DOSSIERS" }, 400);
   const [{ data: profil }, { data: enAttente }, { data: monProfil }] = await Promise.all([
     service.from("profils").select("id").eq("email", email).maybeSingle(),
     service.from("invitations").select("envoye_le").eq("projet_id", projetId).eq("email", email).maybeSingle(),
@@ -99,8 +127,13 @@ Deno.serve(async (req: Request) => {
   if (profil) {
     const { error } = await service
       .from("membres")
-      .upsert({ projet_id: projetId, utilisateur_id: profil.id }, { ignoreDuplicates: true });
+      .upsert({ projet_id: projetId, utilisateur_id: profil.id, ...(acces ?? {}) }, { ignoreDuplicates: true });
     if (error) return reponse({ erreur: "SERVEUR" }, 500);
+    // Une ancienne invitation à la même adresse ne doit pas l'emporter sur les droits choisis ici.
+    if (acces && enAttente) {
+      const { error: e2 } = await service.from("membres").update(acces).eq("projet_id", projetId).eq("utilisateur_id", profil.id);
+      if (e2) return reponse({ erreur: "SERVEUR" }, 500);
+    }
     await service.from("invitations").delete().eq("projet_id", projetId).eq("email", email);
     const envoi = await prevenirAjout({ projetId, projetNom: projet.nom, email, inviteur, langue: entree.langue });
     return reponse({ etat: "ajoute", mail: envoi.ok });
@@ -113,6 +146,7 @@ Deno.serve(async (req: Request) => {
     email,
     inviteur,
     langue: entree.langue,
+    acces,
   });
   if (!enregistre) return reponse({ erreur: "SERVEUR" }, 500);
 

@@ -78,7 +78,18 @@ type Dossier = { id: string; parent_id: string | null; nom: string; ordre: numbe
 /** Tous les fichiers d'une maquette dans le stockage (IFC et version convertie). */
 const cheminsDe = (f: Fichier) => [f.chemin, f.chemin_frag].filter((c): c is string => !!c);
 const CORBEILLE_JOURS = 60;
-type Personne = { utilisateur_id: string | null; email: string; prenom: string; role: string };
+type Personne = {
+  utilisateur_id: string | null;
+  email: string;
+  prenom: string;
+  role: string;
+  /** Rôle choisi par le créateur. Le détail des droits n'est connu que de lui et de la personne. */
+  acces: "collaborateur" | "sous_traitant" | null;
+  societe: string;
+  peut_telecharger: boolean | null;
+  peut_deposer: boolean | null;
+  dossiers: string[] | null;
+};
 
 type ProjetAutre = Projet & { titulaire: string; maquettes: number };
 
@@ -113,6 +124,37 @@ const btnProjet = el<HTMLButtonElement>("btn-projet");
 const btnCompte = el<HTMLButtonElement>("btn-compte");
 
 const createur = () => !!etat.courant && etat.courant.proprietaire === etat.moi.id;
+
+// --- Mes droits dans le projet affiché (le serveur applique les mêmes règles) -----------------
+/** Lecture des droits impossible : on ne propose ni dépôt ni téléchargement. */
+let droitsInconnus = false;
+/** Ma fiche si je suis sous-traitant ici ; null pour le créateur et les collaborateurs. */
+function maFicheST() {
+  if (createur()) return null;
+  if (droitsInconnus) return { utilisateur_id: etat.moi.id, email: "", prenom: "", role: "invite", acces: "sous_traitant", societe: "", peut_telecharger: false, peut_deposer: false, dossiers: [] } as Personne;
+  const moi = etat.personnes.find((p) => p.utilisateur_id === etat.moi.id);
+  return moi?.acces === "sous_traitant" ? moi : null;
+}
+/** Un dossier est couvert s'il est choisi, ou si son dossier principal l'est. */
+function couvre(choisis: string[], id: string | null) {
+  if (!id) return false;
+  if (choisis.includes(id)) return true;
+  const parent = etat.dossiers.find((d) => d.id === id)?.parent_id;
+  return !!parent && choisis.includes(parent);
+}
+function peutDeposerDans(id: string | null) {
+  const st = maFicheST();
+  return !st || (!!st.peut_deposer && couvre(st.dossiers ?? [], id));
+}
+/** Dossiers où je peux déposer (sous-traitant). */
+const mesDossiers = () => etat.dossiers.filter((d) => peutDeposerDans(d.id));
+const peutDeposerQuelquePart = () => !maFicheST() || mesDossiers().length > 0;
+const peutTelecharger = () => maFicheST()?.peut_telecharger !== false;
+function cheminDossier(id: string) {
+  const d = etat.dossiers.find((x) => x.id === id);
+  const parent = d?.parent_id ? etat.dossiers.find((x) => x.id === d.parent_id) : undefined;
+  return d ? (parent ? `${parent.nom} › ${d.nom}` : d.nom) : "";
+}
 const nomLocal = (nom: string) => nom.replace(/\.ifc$/i, "");
 
 // --- Fenêtres ---------------------------------------------------------------------
@@ -217,6 +259,9 @@ function messageErreur(e: { message?: string; code?: string; statut?: number } |
       ? "refusé par le stockage : la limite d'envoi de Supabase (Storage → Settings → Upload file size limit) est plus basse que ce fichier."
       : `fichier trop lourd (${taille(etat.plafond)} maximum).`;
   if (m.includes("MAQUETTE_INCONNUE")) return "cette maquette n'existe plus dans le projet.";
+  if (m.includes("DEPOT_INTERDIT")) return "vous n'avez pas le droit de déposer dans ce dossier : demandez au créateur du projet.";
+  if (m.includes("DOSSIERS_REQUIS")) return "Les dossiers choisis n'existent plus. Choisissez-en d'autres.";
+  if (m.includes("PERSONNE_INCONNUE")) return "Cette personne ne fait plus partie du projet.";
   if (m.includes("DOSSIER_INCONNU")) return "ce dossier n'existe plus.";
   if (m.includes("LIMITE_DOSSIERS")) return "Trop de dossiers dans ce projet.";
   // L'administrateur voit le message exact, pour pouvoir diagnostiquer.
@@ -242,13 +287,13 @@ async function chargerDetails() {
   etat.versions = new Map();
   etat.dossiers = [];
   if (!etat.courant) return;
-  const [{ data: f }, { data: p }, { data: d }, { data: plafond }, { data: choisi }] = await Promise.all([
+  const [{ data: f }, { data: p, error: erreurDroits }, { data: d }, { data: plafond }, { data: choisi }] = await Promise.all([
     nuage
       .from("maquettes")
       .select("id, nom, chemin, taille, cree_le, supprime_le, chemin_frag, taille_frag, dossier_id, serie, remplacee_le, depose_par")
       .eq("projet_id", etat.courant.id)
       .order("cree_le"),
-    nuage.rpc("personnes_du_projet", { p: etat.courant.id }),
+    nuage.rpc("personnes_et_acces", { p: etat.courant.id }),
     nuage.from("dossiers").select("id, parent_id, nom, ordre").eq("projet_id", etat.courant.id).order("ordre").order("nom"),
     nuage.rpc("plafond_depot", { p: etat.courant.id }),
     nuage.from("choix_maquettes").select("choix").eq("projet_id", etat.courant.id).eq("utilisateur_id", etat.moi.id).maybeSingle(),
@@ -265,6 +310,19 @@ async function chargerDetails() {
   etat.dossiers = (d ?? []) as Dossier[];
   etat.plafond = typeof plafond === "number" && plafond > 0 ? plafond : etat.admin ? OCTETS_MAX_ADMIN : OCTETS_MAX;
   etat.personnes = (p ?? []) as Personne[];
+  droitsInconnus = !!erreurDroits;
+}
+
+/** Relit les droits (le créateur a pu les changer). Renvoie true s'ils ont bougé. */
+async function actualiserDroits() {
+  const projet = etat.courant;
+  if (!projet || createur()) return false;
+  const { data, error } = await nuage.rpc("personnes_et_acces", { p: projet.id });
+  if (error || etat.courant !== projet) return false;
+  const change = droitsInconnus || JSON.stringify(data ?? []) !== JSON.stringify(etat.personnes);
+  droitsInconnus = false;
+  etat.personnes = (data ?? []) as Personne[];
+  return change;
 }
 
 // --- Modifications (éléments déplacés) enregistrées dans le projet -----------------
@@ -331,6 +389,11 @@ async function ouvrirProjet(projet: Projet | null, apresDetails?: () => void) {
   modifsPretes = false;
   window.clearTimeout(minuterieModifs);
   await importerDeplacements(null);
+  if (projet?.id !== etat.courant?.id) {
+    // Une invitation ou des droits en cours de saisie ne passent pas d'un projet à l'autre.
+    brouillon = { email: "", droits: nouveauxDroits() };
+    droitsOuverts = null;
+  }
   etat.courant = projet;
   lieuChange();
   try {
@@ -482,6 +545,7 @@ async function verifierVersions(silencieux = false) {
   const projet = etat.courant;
   if (!projet || document.visibilityState !== "visible" || depotEnCours || Date.now() - derniereVerif < 30_000) return;
   derniereVerif = Date.now();
+  if ((await actualiserDroits()) && !fond.hidden && modale.classList.contains("projet")) redessiner();
   const { data, error } = await nuage.from("maquettes").select("id, remplacee_le, supprime_le").eq("projet_id", projet.id);
   if (error || etat.courant !== projet || signatureDe((data ?? []) as Fichier[]) === etat.signature) return;
   const avant = new Set([...versionsChargees].filter(([nom]) => infoCalque(nom)?.pasAJour).map(([nom]) => nom));
@@ -709,6 +773,10 @@ export function demanderDepot() {
     alerte("Accès administrateur : ce projet se consulte en lecture seule.");
     return false;
   }
+  if (!peutDeposerQuelquePart()) {
+    alerte("Vous pouvez consulter ce projet, pas y déposer de maquette. Demandez l'accès au créateur du projet.", 7000);
+    return false;
+  }
   if (etat.fichiers.length >= MAQUETTES_MAX) {
     alerte(`Le projet a déjà ${MAQUETTES_MAX} maquettes (maximum). Supprimez-en une dans « Projet ».`);
     return false;
@@ -771,6 +839,32 @@ function demander(titre: string, contenu: HTMLElement[], action: string, large =
     principal.focus({ preventScroll: true });
     corps.scrollTop = 0;
   });
+}
+
+/** Sous-traitant : choix du dossier de dépôt parmi les siens (aucun choix à faire s'il n'en a qu'un). */
+async function choisirMonDossier(fichier: string): Promise<string | null> {
+  const possibles = mesDossiers();
+  if (possibles.length <= 1) return possibles[0]?.id ?? null;
+  let choix: string | null = null;
+  const groupe = cree("div", "acces-dossiers");
+  for (const d of possibles) {
+    const l = cree("label", "acces-dossier");
+    const c = cree("input");
+    c.type = "radio";
+    c.name = "dossier-depot";
+    c.addEventListener("change", () => {
+      choix = d.id;
+      const b = modale.querySelector<HTMLButtonElement>(".modale-pied .principal");
+      if (b) b.disabled = false;
+    });
+    l.append(c, cree("span", "", cheminDossier(d.id)));
+    groupe.append(l);
+  }
+  const reponse = demander("Dans quel dossier ?", [cree("p", "modale-texte", `« ${nomLocal(fichier)} » sera rangée dans :`), groupe], "Continuer");
+  // Rien de coché d'avance : une maquette mal rangée ne peut être déplacée que par le créateur.
+  modale.querySelector<HTMLButtonElement>(".modale-pied .principal")!.disabled = true;
+  groupe.querySelector("input")?.focus();
+  return (await reponse) ? choix : null;
 }
 
 const CLE_RAPPEL = "nexbim-rappel-depot-vu";
@@ -910,8 +1004,14 @@ export async function deposer(fichiers: File[], cible: Cible = {}) {
     return;
   }
   const remplacee = cible.version;
+  // Les droits ont pu changer depuis l'ouverture : on le sait avant de convertir et d'envoyer.
+  await actualiserDroits();
   if (!etat.courant || (!remplacee && !demanderDepot())) return;
   const projet = etat.courant;
+  if (remplacee && !peutDeposerDans(remplacee.dossier_id)) {
+    alerte("Vous ne pouvez pas déposer de version dans ce dossier. Demandez l'accès au créateur du projet.", 7000);
+    return;
+  }
   // Nouvelle version : un seul fichier, qui remplace la maquette choisie.
   const ifc = fichiers.filter((f) => /\.ifc$/i.test(f.name)).slice(0, remplacee ? 1 : undefined);
   if (ifc.length === 0) {
@@ -947,6 +1047,12 @@ export async function deposer(fichiers: File[], cible: Cible = {}) {
   if (cadence) {
     alerte(cadence, 9000);
     return;
+  }
+  // Sous-traitant : la maquette va dans un de ses dossiers.
+  if (!remplacee && !peutDeposerDans(cible.dossier ?? null)) {
+    const dossier = await choisirMonDossier(retenus[0].name);
+    if (!dossier) return;
+    cible = { ...cible, dossier };
   }
   if (!(await rappelDepot(retenus, cible))) return;
 
@@ -1097,22 +1203,25 @@ function formulaire(indication: string, libelle: string, type: string, envoyer: 
 }
 
 /** Invite (ou réinvite) une adresse dans le projet affiché ; renvoie le message d'erreur éventuel. */
-async function inviter(email: string) {
+async function inviter(email: string, droits?: Droits) {
   if (!etat.courant) return;
   const { data, code } = await appeler<{ etat?: string; mail?: boolean }>("inviter", {
     projet: etat.courant.id,
     email,
+    ...(droits ? { acces: { role: droits.role, societe: droits.societe, telecharger: droits.telecharger, deposer: droits.deposer, dossiers: [...droits.dossiers] } } : {}),
   });
   if (code === "EMAIL") return "Adresse e-mail incorrecte.";
   if (code === "SOI_MEME") return "C'est votre propre adresse.";
   if (code === "LIMITE") return "Maximum de 20 personnes par projet atteint.";
   if (code === "TROP_TOT") return "Invitation déjà envoyée il y a moins d'une minute.";
+  if (code === "DOSSIERS") return "Les dossiers choisis n'existent plus. Choisissez-en d'autres.";
   if (code === "QUOTA") return "Trop d'invitations envoyées aujourd'hui. Réessayez demain.";
   if (code) return "L'invitation a échoué. Réessayez.";
+  if (droits) brouillon = { email: "", droits: nouveauxDroits() };
   await chargerDetails();
   const mail = data?.mail;
   const messages: Record<string, string> = {
-    deja: `${email} fait déjà partie du projet.`,
+    deja: `${email} fait déjà partie du projet. Pour changer ses droits, touchez « Droits » sur sa ligne.`,
     ajoute: mail
       ? `${email} a déjà un compte NexBim : ajouté au projet et prévenu par e-mail.`
       : `${email} a déjà un compte NexBim : ajouté au projet (l'e-mail de notification n'a pas pu partir).`,
@@ -1135,7 +1244,8 @@ const vuePanneau = {
   repliee: false,
   /** Listes affichées en entier au lieu des premières lignes. */
   toutesMaquettes: false,
-  toutesPersonnes: false,
+  /** Groupes de personnes affichés en entier. */
+  toutesPersonnes: new Set<string>(),
   filtre: "",
   /** Maquettes dont le détail est déplié. */
   details: new Set<string>(),
@@ -1195,7 +1305,7 @@ function changerDeProjet(p: Projet, message?: string) {
   vuePanneau.projetsOuverts = false;
   vuePanneau.filtre = "";
   vuePanneau.toutesMaquettes = false;
-  vuePanneau.toutesPersonnes = false;
+  vuePanneau.toutesPersonnes.clear();
   vuePanneau.details.clear();
   vuePanneau.onglet = "maquettes";
   fermer();
@@ -1244,6 +1354,8 @@ function ouvrirPanneau(info = "", onglet?: Onglet, action?: { libelle: string; f
 
 function roleDansProjet(p: Projet) {
   if (p.proprietaire === etat.moi.id) return { texte: "Créateur", classe: "createur" };
+  const moi = p.id === etat.courant?.id ? etat.personnes.find((x) => x.utilisateur_id === etat.moi.id) : undefined;
+  if (moi?.acces) return { texte: moi.acces === "sous_traitant" ? "Sous-traitant" : "Collaborateur", classe: "invite" };
   if (etat.projets.some((x) => x.id === p.id)) return { texte: "Invité", classe: "invite" };
   return { texte: "Admin · lecture", classe: "admin" };
 }
@@ -1608,7 +1720,7 @@ function modifier(action: (c: Record<string, string>) => void) {
 
 function ongletMaquettes(zone: HTMLElement, projet: Projet) {
   const n = etat.fichiers.length;
-  const peutDeposer = n < MAQUETTES_MAX;
+  const peutDeposer = n < MAQUETTES_MAX && peutDeposerQuelquePart();
   const barre = cree("div", "pj-barre");
   if (n > PREMIERES_LIGNES) {
     const recherche = cree("label", "pj-recherche");
@@ -1642,6 +1754,8 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
     barre.append(dep);
   }
   zone.append(barre);
+  const st = maFicheST();
+  if (st) zone.append(cree("p", "pj-aide pj-mes-droits", `🔑 ${droitsInconnus ? "Vos droits n'ont pas pu être lus : rechargez la page." : mesDroitsEnClair(st)}`));
 
   if (n > 0) {
     const entetes = cree("div", "pj-colonnes");
@@ -1740,7 +1854,7 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
     }
     tete.append(repli);
     const actions = cree("div", "pj-dossier-actions");
-    if (d && peutDeposer) {
+    if (d && peutDeposer && peutDeposerDans(d.id)) {
       const plus = bouton("pj-mini accent", "", () => choisirFichier({ dossier: d.id }), `Ajouter une maquette dans « ${d.nom} »`);
       plus.innerHTML = ICO.plus;
       plus.append(cree("span", "", "Maquette"));
@@ -1952,7 +2066,8 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
   const nouvelle = bouton("pj-mini accent", "", () => choisirFichier({ version: f }), "Déposer une nouvelle version : elle remplace celle-ci, qui reste consultable");
   nouvelle.innerHTML = ICO.version;
   nouvelle.append(cree("span", "", "Version"));
-  tete.append(nouvelle);
+  if (peutDeposerDans(f.dossier_id)) tete.append(nouvelle);
+  else tete.append(cree("span", "pj-col action"));
   rang.append(tete);
   if (ouverte) {
     const det = cree("div", "pj-details");
@@ -2050,7 +2165,7 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
       }
       const tel = bouton("pj-mini", "", () => void telechargerIfc(v), "Télécharger le fichier IFC de cette version");
       tel.innerHTML = ICO.telecharger;
-      actions.append(tel);
+      if (peutTelecharger() || v.depose_par === etat.moi.id) actions.append(tel);
       ligne.append(quoi, actions);
       liste.append(ligne);
       if (detacher) liste.append(detacher);
@@ -2136,82 +2251,371 @@ function avatar(p: Personne) {
   return a;
 }
 
-function ongletPersonnes(zone: HTMLElement, projet: Projet) {
-  if (createur()) {
-    const f = formulaire("E-mail de la personne à inviter", "Inviter", "email", inviter);
-    f.classList.add("pj-inviter");
-    zone.append(
-      f,
-      cree("p", "pj-aide", "Elle reçoit un e-mail et entre dans le projet, même sans compte (elle le crée depuis le lien). Elle consulte les maquettes et peut déposer une maquette ou une nouvelle version ; vous seul gérez les dossiers et les suppressions."),
-    );
-  }
-  const titre = cree("span", "pj-boite-titre", pluriel(etat.personnes.length, "personne"));
-  const { b, liste } = boite(titre);
-  const ordre = { createur: 0, invite: 1 } as Record<string, number>;
-  const personnes = [...etat.personnes].sort((a, c) => (ordre[a.role] ?? 2) - (ordre[c.role] ?? 2));
-  const montres = vuePanneau.toutesPersonnes ? personnes : personnes.slice(0, PREMIERES_LIGNES);
-  for (const p of montres) liste.append(lignePersonne(p, projet));
-  if (personnes.length > PREMIERES_LIGNES) {
-    liste.append(
-      boutonToutVoir(personnes.length, vuePanneau.toutesPersonnes, () => {
-        vuePanneau.toutesPersonnes = !vuePanneau.toutesPersonnes;
-        redessiner();
-      }),
-    );
-  }
-  zone.append(b);
+/** Rôle et droits d'une personne, tels que le créateur les règle. */
+interface Droits {
+  role: "collaborateur" | "sous_traitant";
+  societe: string;
+  telecharger: boolean;
+  deposer: boolean;
+  dossiers: Set<string>;
+}
+const droitsDe = (p: Personne): Droits => ({
+  role: p.acces ?? "collaborateur",
+  societe: p.societe ?? "",
+  telecharger: p.peut_telecharger !== false,
+  deposer: p.peut_deposer !== false,
+  // Un dossier supprimé depuis ne compte plus.
+  dossiers: new Set((p.dossiers ?? []).filter((id) => etat.dossiers.some((d) => d.id === id))),
+});
+
+/** « dépose dans PRO-CVC, EXE-CVC · télécharge les IFC » */
+function resumeDroits(d: Droits, tous = false) {
+  if (d.role === "collaborateur") return "Dépose dans tous les dossiers · télécharge les IFC";
+  const noms = [...d.dossiers].map(cheminDossier);
+  const montres = tous ? noms : noms.slice(0, 2);
+  const reste = noms.length - montres.length;
+  const depot = !d.deposer ? "" : noms.length ? `Dépose dans ${montres.join(", ")}${reste > 0 ? ` +${reste}` : ""}` : "Aucun dossier de dépôt choisi";
+  return [depot, d.telecharger ? (depot ? "télécharge les IFC" : "Télécharge les IFC") : ""].filter(Boolean).join(" · ") || "Consultation seule";
 }
 
-function lignePersonne(p: Personne, projet: Projet) {
-  const rang = cree("div", "pj-ligne pj-personne");
-  const role =
-    p.role === "createur"
-      ? { t: "Créateur", c: "createur" }
-      : p.role === "invite"
-        ? { t: "Invité", c: "invite" }
-        : { t: "En attente", c: "attente" };
-  const texte = cree("span", "pj-ligne-texte");
-  texte.append(cree("span", "pj-ligne-nom", p.prenom || p.email));
-  if (p.prenom) texte.append(cree("small", "", p.email));
-  rang.append(avatar(p), texte, cree("span", `pj-badge ${role.c}`, role.t));
-  if (createur() && p.role !== "createur") {
-    const actions = cree("div", "pj-ligne-actions");
-    if (p.role !== "invite") {
-      actions.append(
-        bouton("lien", "Renvoyer", async () => {
-          const erreur = await inviter(p.email);
-          if (erreur) alerte(erreur);
-        }, "Renvoyer l'e-mail d'invitation"),
+/** La même chose, dite au sous-traitant lui-même. */
+function mesDroitsEnClair(p: Personne) {
+  const noms = mesDossiers().filter((d) => p.dossiers?.includes(d.id)).map((d) => cheminDossier(d.id));
+  if (noms.length) return `Vous pouvez déposer dans : ${noms.join(", ")}${peutTelecharger() ? ", et télécharger les IFC" : ""}.`;
+  return peutTelecharger() ? "Vous pouvez consulter les maquettes et télécharger les IFC." : "Vous pouvez consulter les maquettes.";
+}
+
+/** Réglage du rôle et des droits : sert à l'invitation et à chaque ligne. */
+let numeroEditeur = 0;
+function editeurDroits(d: Droits, change: () => void = () => undefined) {
+  const bloc = cree("div", "acces");
+  const groupe = `acces-role-${++numeroEditeur}`;
+  const dessiner = () => {
+    bloc.replaceChildren();
+    const roles = cree("div", "acces-roles");
+    roles.setAttribute("role", "radiogroup");
+    roles.setAttribute("aria-label", "Rôle");
+    for (const [role, emoji, nom, texte] of [
+      ["sous_traitant", "👷", "Sous-traitant", "Voit les maquettes. Vous choisissez s'il télécharge, et où il dépose."],
+      ["collaborateur", "🤝", "Collaborateur", "Votre équipe : télécharge tout et dépose dans tous les dossiers."],
+    ] as const) {
+      const b = cree("label", "acces-role" + (d.role === role ? " actif" : ""));
+      const c = cree("input");
+      c.type = "radio";
+      c.name = groupe;
+      c.checked = d.role === role;
+      c.addEventListener("change", () => {
+        d.role = role;
+        dessiner();
+        bloc.querySelector<HTMLElement>(".acces-role.actif input")?.focus({ preventScroll: true });
+        change();
+      });
+      const t = cree("span", "acces-role-texte");
+      t.append(cree("strong", "", nom), cree("small", "", texte));
+      b.append(c, cree("span", "acces-emoji", emoji), t);
+      roles.append(b);
+    }
+    bloc.append(roles);
+
+    const champ = cree("label", "acces-societe");
+    const societe = cree("input");
+    societe.type = "text";
+    societe.maxLength = 80;
+    societe.value = d.societe;
+    societe.placeholder = "ex. CETI, lot CVC";
+    societe.addEventListener("input", () => {
+      d.societe = societe.value;
+      change();
+    });
+    // Entrée ne doit pas envoyer l'invitation avant le choix des droits.
+    societe.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") e.preventDefault();
+    });
+    champ.append(cree("span", "", "Société ou lot (facultatif)"), societe);
+    bloc.append(champ);
+    if (d.role !== "sous_traitant") return;
+
+    const interrupteur = (texte: string, valeur: boolean, faire: (v: boolean) => void) => {
+      const l = cree("label", "acces-option");
+      const c = cree("input", "pj-coche");
+      c.type = "checkbox";
+      c.checked = valeur;
+      c.addEventListener("change", () => {
+        faire(c.checked);
+        change();
+      });
+      l.append(c, cree("span", "", texte));
+      return l;
+    };
+    bloc.append(
+      interrupteur("Peut télécharger les fichiers IFC", d.telecharger, (v) => (d.telecharger = v)),
+      interrupteur("Peut déposer des maquettes et de nouvelles versions", d.deposer, (v) => {
+        d.deposer = v;
+        dessiner();
+      }),
+    );
+    if (!d.deposer) return;
+    const zone = cree("div", "acces-ou");
+    zone.append(cree("strong", "", "Dans quels dossiers ?"));
+    if (!etat.dossiers.length) {
+      zone.append(cree("p", "pj-aide", "Le projet n'a pas encore de dossier. Créez-en un dans « Maquettes », puis revenez ici."));
+    } else {
+      const liste = cree("div", "acces-dossiers");
+      const ajouter = (ou: HTMLElement, id: string, nom: string, sous: boolean) => {
+        const parent = etat.dossiers.find((x) => x.id === id)?.parent_id;
+        const herite = !!parent && d.dossiers.has(parent);
+        const l = cree("label", "acces-dossier" + (sous ? " sous" : ""));
+        const c = cree("input", "pj-coche");
+        c.type = "checkbox";
+        c.checked = herite || d.dossiers.has(id);
+        c.disabled = herite;
+        c.dataset.dossier = id;
+        c.addEventListener("change", () => {
+          if (c.checked) d.dossiers.add(id);
+          else d.dossiers.delete(id);
+          // Le dossier principal couvre ses sous-dossiers.
+          if (c.checked) for (const s of sousDossiers(id)) d.dossiers.delete(s.id);
+          dessiner();
+          bloc.querySelector<HTMLElement>(`[data-dossier="${id}"]`)?.focus({ preventScroll: true });
+          change();
+        });
+        l.append(c, cree("span", "", nom));
+        if (herite) l.title = "Déjà compris dans le dossier principal";
+        ou.append(l);
+      };
+      for (const racine of sousDossiers(null)) {
+        const bloc1 = cree("div", "acces-groupe");
+        ajouter(bloc1, racine.id, racine.nom, false);
+        for (const lot of sousDossiers(racine.id)) ajouter(bloc1, lot.id, lot.nom, true);
+        liste.append(bloc1);
+      }
+      zone.append(liste);
+    }
+    bloc.append(zone);
+  };
+  dessiner();
+  return bloc;
+}
+
+/** Sous-traitant qui peut déposer, mais sans dossier choisi : le réglage n'a pas de sens. */
+function erreurDroits(d: Droits) {
+  if (droitsIncomplets(d)) return "Cochez au moins un dossier de dépôt, ou décochez « Peut déposer ».";
+  if (d.dossiers.size > 60) return "60 dossiers au maximum : cochez plutôt les dossiers principaux.";
+  return "";
+}
+const droitsIncomplets = (d: Droits) => d.role === "sous_traitant" && d.deposer && d.dossiers.size === 0;
+
+const nouveauxDroits = (): Droits => ({ role: "sous_traitant", societe: "", telecharger: true, deposer: true, dossiers: new Set() });
+/** Saisie d'invitation en cours, gardée si la fenêtre se redessine. */
+let brouillon = { email: "", droits: nouveauxDroits() };
+
+function formulaireInvitation() {
+  const f = cree("form", "acces-inviter");
+  const ligne = cree("div", "modale-form pj-inviter");
+  const saisie = cree("input");
+  saisie.type = "email";
+  saisie.required = true;
+  saisie.maxLength = 254;
+  saisie.placeholder = "E-mail de la personne à inviter";
+  saisie.setAttribute("aria-label", "E-mail de la personne à inviter");
+  saisie.value = brouillon.email;
+  const envoyer = () => {
+    const b = cree("button", "btn principal", "Inviter");
+    b.type = "submit";
+    return b;
+  };
+  // Tant que l'e-mail est vide : bouton à côté du champ. Ensuite : sous les droits à choisir.
+  const enHaut = envoyer();
+  const enBas = envoyer();
+  ligne.append(saisie, enHaut);
+  const retour = cree("p", "modale-retour");
+  retour.setAttribute("role", "status");
+  const reglages = cree("div", "acces-reglages");
+  const pied = cree("div", "acces-pied");
+  pied.append(
+    retour,
+    bouton("btn", "Annuler", () => {
+      brouillon = { email: "", droits: nouveauxDroits() };
+      redessiner();
+    }),
+    enBas,
+  );
+  reglages.append(editeurDroits(brouillon.droits, () => (retour.textContent = "")), pied);
+  const montrer = (oui: boolean) => {
+    reglages.hidden = !oui;
+    enHaut.hidden = oui;
+  };
+  montrer(!!brouillon.email);
+  saisie.addEventListener("input", () => {
+    brouillon.email = saisie.value.trim();
+    if (brouillon.email) montrer(true);
+  });
+  f.append(ligne, reglages);
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (enBas.disabled) return;
+    if (reglages.hidden) return montrer(true);
+    const { email, droits } = brouillon;
+    const manque = erreurDroits(droits);
+    if (manque) {
+      retour.textContent = manque;
+      return;
+    }
+    enBas.disabled = true;
+    retour.textContent = "Envoi…";
+    let erreur: string | void;
+    try {
+      erreur = await inviter(email, droits);
+    } catch (err) {
+      console.error(err);
+      erreur = "L'opération a échoué. Réessayez.";
+    }
+    if (!erreur) return;
+    // La fenêtre a pu être redessinée entre-temps : l'erreur ne doit pas se perdre.
+    if (!retour.isConnected) return alerte(erreur, 7000);
+    retour.textContent = erreur;
+    enBas.disabled = false;
+  });
+  return f;
+}
+
+/** Par groupe ; au-delà, « Tout voir ». */
+const PREMIERES_PERSONNES = 5;
+
+function ongletPersonnes(zone: HTMLElement, projet: Projet) {
+  // Un dossier supprimé pendant la saisie quitte la sélection.
+  for (const d of [brouillon.droits, droitsOuverts?.droits]) {
+    if (d) for (const id of d.dossiers) if (!etat.dossiers.some((x) => x.id === id)) d.dossiers.delete(id);
+  }
+  if (createur()) zone.append(formulaireInvitation());
+  const groupes: [string, (p: Personne) => boolean][] = [
+    ["Créateur", (p) => p.role === "createur"],
+    ["Collaborateurs", (p) => p.role !== "createur" && p.acces !== "sous_traitant"],
+    ["Sous-traitants", (p) => p.role !== "createur" && p.acces === "sous_traitant"],
+  ];
+  for (const [nom, garde] of groupes) {
+    // Les personnes déjà entrées d'abord, puis les invitations en attente.
+    const personnes = etat.personnes.filter(garde).sort((a, c) => Number(a.role === "en_attente") - Number(c.role === "en_attente"));
+    if (!personnes.length) continue;
+    const titre = cree("span", "pj-boite-titre", nom);
+    if (nom !== "Créateur") titre.append(cree("span", "pj-dossier-nb", String(personnes.length)));
+    const { b, liste } = boite(titre);
+    const tout = vuePanneau.toutesPersonnes.has(nom);
+    for (const p of tout ? personnes : personnes.slice(0, PREMIERES_PERSONNES)) liste.append(...lignePersonne(p, projet));
+    if (personnes.length > PREMIERES_PERSONNES) {
+      liste.append(
+        boutonToutVoir(personnes.length, tout, () => {
+          if (tout) vuePanneau.toutesPersonnes.delete(nom);
+          else vuePanneau.toutesPersonnes.add(nom);
+          redessiner();
+        }),
       );
     }
-    actions.append(
-      bouton("lien danger", "Retirer", async () => {
-        const qui = p.prenom || p.email;
-        const oui = await confirmer(
-          p.role === "invite" ? "Retirer cette personne ?" : "Annuler l'invitation ?",
-          p.role === "invite"
-            ? `${qui} n'aura plus accès au projet « ${projet.nom} ». Vous pourrez l'inviter à nouveau.`
-            : `Le lien envoyé à ${p.email} ne fonctionnera plus.`,
-          p.role === "invite" ? "Retirer" : "Annuler l'invitation",
-          true,
-        );
-        if (!oui) return redessiner();
-        const requete =
-          p.role === "invite"
-            ? nuage.from("membres").delete().eq("projet_id", projet.id).eq("utilisateur_id", p.utilisateur_id)
-            : nuage.from("invitations").delete().eq("projet_id", projet.id).eq("email", p.email);
-        const { error } = await requete;
-        if (error) {
-          alerte(messageErreur(error));
-          return redessiner();
-        }
-        await chargerDetails();
-        ouvrirPanneau(p.role === "invite" ? `${qui} n'a plus accès au projet.` : `Invitation de ${p.email} annulée.`);
-      }, p.role === "invite" ? "Retirer l'accès" : "Annuler l'invitation"),
-    );
-    rang.append(actions);
+    zone.append(b);
   }
-  return rang;
+}
+
+/** Réglage des droits ouvert : la personne, et la saisie en cours (gardée si la fenêtre se redessine). */
+let droitsOuverts: { cle: string; droits: Droits } | null = null;
+
+function lignePersonne(p: Personne, projet: Projet) {
+  const cle = p.utilisateur_id ?? p.email;
+  const enAttente = p.role === "en_attente";
+  const rang = cree("div", "pj-ligne pj-personne");
+  const ouvert = droitsOuverts?.cle === cle;
+  const droits = droitsDe(p);
+  const texte = cree("span", "pj-ligne-texte");
+  const nom = cree("span", "pj-ligne-nom", p.prenom || p.email);
+  texte.append(nom);
+  const sous = [p.prenom ? p.email : "", p.societe].filter(Boolean).join(" · ");
+  if (sous) texte.append(cree("small", "", sous));
+  const connu = p.acces === "sous_traitant" && p.peut_deposer !== null && p.peut_deposer !== undefined;
+  if (connu) texte.append(cree("small", "acces-resume" + (droitsIncomplets(droits) ? " alerte" : ""), resumeDroits(droits)));
+  rang.append(avatar(p), texte);
+  if (enAttente) rang.append(cree("span", "pj-badge attente", "En attente"));
+  if (!createur() || p.role === "createur") return [rang];
+
+  const actions = cree("div", "pj-ligne-actions");
+  const regler = bouton("btn acces-regler", "Droits", () => {
+    droitsOuverts = ouvert ? null : { cle, droits: droitsDe(p) };
+    redessiner();
+    modale.querySelector<HTMLElement>(ouvert ? `.acces-regler[data-personne="${CSS.escape(cle)}"]` : ".acces-panneau .acces-role.actif input")?.focus();
+  }, "Rôle et droits de cette personne");
+  regler.dataset.personne = cle;
+  regler.setAttribute("aria-expanded", String(ouvert));
+  actions.append(regler);
+  rang.append(actions);
+  if (!ouvert) return [rang];
+  const saisis = droitsOuverts!.droits;
+
+  rang.classList.add("ouverte");
+  const panneau = cree("div", "acces-panneau");
+  const retour = cree("p", "modale-retour");
+  retour.setAttribute("role", "status");
+  const enregistrer = bouton("btn principal", "Enregistrer", async () => {
+    if (erreurDroits(saisis)) {
+      retour.textContent = erreurDroits(saisis);
+      return;
+    }
+    enregistrer.disabled = true;
+    const { error } = await nuage.rpc("definir_acces", {
+      p: projet.id,
+      personne: p.utilisateur_id,
+      adresse: p.email,
+      nouveau_role: saisis.role,
+      nom_societe: saisis.societe,
+      telecharger: saisis.telecharger,
+      deposer: saisis.deposer,
+      dossiers_permis: [...saisis.dossiers],
+    });
+    if (error) {
+      enregistrer.disabled = false;
+      retour.textContent = messageErreur(error);
+      return;
+    }
+    droitsOuverts = null;
+    await chargerDetails();
+    ouvrirPanneau(`Droits de ${p.prenom || p.email} enregistrés.`);
+  });
+  const gestion = cree("div", "acces-gestion");
+  if (enAttente) {
+    gestion.append(
+      bouton("lien", "Renvoyer", async () => {
+        const erreur = await inviter(p.email);
+        if (erreur) alerte(erreur);
+      }, "Renvoyer l'e-mail d'invitation"),
+    );
+  }
+  gestion.append(
+    bouton("lien danger", "Retirer", async () => {
+      const qui = p.prenom || p.email;
+      const oui = await confirmer(
+        enAttente ? "Annuler l'invitation ?" : "Retirer cette personne ?",
+        enAttente ? `Le lien envoyé à ${p.email} ne fonctionnera plus.` : `${qui} n'aura plus accès au projet « ${projet.nom} ». Vous pourrez l'inviter à nouveau.`,
+        enAttente ? "Annuler l'invitation" : "Retirer",
+        true,
+      );
+      if (!oui) return redessiner();
+      const { error } = await (enAttente
+        ? nuage.from("invitations").delete().eq("projet_id", projet.id).eq("email", p.email)
+        : nuage.from("membres").delete().eq("projet_id", projet.id).eq("utilisateur_id", p.utilisateur_id));
+      if (error) {
+        alerte(messageErreur(error));
+        return redessiner();
+      }
+      await chargerDetails();
+      ouvrirPanneau(enAttente ? `Invitation de ${p.email} annulée.` : `${qui} n'a plus accès au projet.`);
+    }, enAttente ? "Annuler l'invitation" : "Retirer l'accès"),
+  );
+  const pied = cree("div", "acces-pied");
+  const fermerDroits = bouton("btn", "Annuler", () => {
+    droitsOuverts = null;
+    redessiner();
+    modale.querySelector<HTMLElement>(`.acces-regler[data-personne="${CSS.escape(cle)}"]`)?.focus();
+  });
+  pied.append(gestion, retour, fermerDroits, enregistrer);
+  panneau.append(editeurDroits(saisis, () => (retour.textContent = "")), pied);
+  return [rang, panneau];
 }
 
 // --- Onglet Corbeille ----------------------------------------------------------------
@@ -2307,7 +2711,7 @@ function ongletReglages(zone: HTMLElement, projet: Projet) {
     cree("dt", "", "Maquettes"),
     cree("dd", "", etat.admin ? String(etat.fichiers.length) : `${etat.fichiers.length} sur ${MAQUETTES_MAX}`),
     cree("dt", "", "Invités"),
-    cree("dd", "", createur() ? "consultation, dépôt de maquettes et de versions · 20 au maximum" : "consultation, dépôt de maquettes et de versions"),
+    cree("dd", "", createur() ? `${etat.personnes.length - 1} sur 20 · rôles et droits dans « Personnes »` : maFicheST() ? mesDroitsEnClair(maFicheST()!) : "consultation, téléchargement, dépôt dans tous les dossiers"),
   );
   zone.append(acces);
 

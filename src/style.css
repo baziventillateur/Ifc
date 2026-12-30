@@ -6080,6 +6080,7 @@ body.paysage.menu-visible .poignee-menu {
   width: 9px;
   height: 9px;
   border-radius: 3px;
+  background: var(--lot, var(--doux));
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
 }
 
@@ -9253,5 +9254,865 @@ div.pswp .pswp__counter {
   }
   .modale-info.avec-action .btn {
     margin-left: 0;
+  }
+}
+
+/* --- Projet sur grand écran : bandeau, menu à gauche, tableau des maquettes ------------
+   Sous 900 px, la fenêtre compacte reste telle quelle : ces éléments y sont cachés. */
+.pj-pastille svg,
+.pj-decor,
+.pj-surtitre,
+.pj-changer,
+.pj-chiffres,
+.pj-colonnes,
+.pj-col,
+.pj-lot {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  /* Autres fenêtres (dépôt, confirmations, réglages) : agrandies dans la même proportion. */
+  .modale:not(.projet):not(.large) {
+    zoom: 1.2;
+    max-height: min(70vh, 640px);
+    border-radius: 12px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.4);
+  }
+
+  .modale.projet {
+    position: relative;
+    width: min(1320px, 95vw);
+    height: min(900px, 92vh);
+    max-height: none;
+    align-self: center;
+    margin-top: 0;
+    border-radius: 16px;
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.45);
+  }
+
+  .modale.projet .modale-entete {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 5;
+    padding: 0;
+    border: 0;
+  }
+
+  .modale.projet .modale-entete > span {
+    display: none;
+  }
+
+  .modale.projet .modale-entete .fermer {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: rgba(16, 22, 30, 0.72);
+    color: #fff;
+    font-size: 15px;
+  }
+
+  .modale.projet .modale-entete .fermer:hover {
+    background: #10161e;
+  }
+
+  .modale.projet .modale-corps {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 216px minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    align-content: start;
+    gap: 0;
+    padding: 0;
+    font-size: 14px;
+  }
+
+  .modale.projet .modale-corps > * {
+    grid-column: 1 / -1;
+  }
+
+  .modale.projet.sans-projet {
+    width: min(720px, 94vw);
+    height: auto;
+    max-height: 90vh;
+  }
+
+  .modale.projet .modale-info {
+    margin: 16px 28px 0;
+    padding: 12px 16px;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+
+  /* Bandeau */
+  .pj-tete {
+    position: relative;
+    overflow: hidden;
+    gap: 0;
+    padding: 24px 28px 22px;
+    background: radial-gradient(120% 160% at 88% 0%, rgba(255, 138, 31, 0.34), transparent 55%), linear-gradient(120deg, #10161e 0%, #1a2431 60%, #232b35 100%);
+    color: #fff;
+  }
+
+  .pj-decor {
+    display: block;
+    position: absolute;
+    top: -14px;
+    right: 64px;
+    width: 250px;
+    color: #ffb067;
+    opacity: 0.55;
+    pointer-events: none;
+  }
+
+  .pj-surtitre {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #ffb067;
+  }
+
+  .pj-tete .pj-selecteur,
+  .pj-tete .pj-selecteur:hover,
+  .pj-tete .pj-selecteur.ouvert {
+    position: relative;
+    width: fit-content;
+    max-width: calc(100% - 60px);
+    margin: 2px 0 0 -10px;
+    padding: 6px 10px;
+    gap: 12px;
+    border-color: transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: inherit;
+  }
+
+  .pj-tete .pj-selecteur:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .pj-tete .pj-icone,
+  .pj-stats {
+    display: none;
+  }
+
+  .pj-tete .pj-nom {
+    flex: 0 1 auto;
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+  }
+
+  .pj-tete .pj-badge {
+    padding: 3px 11px;
+    border-color: rgba(255, 176, 103, 0.6);
+    background: rgba(16, 22, 30, 0.55);
+    color: #ffb067;
+    font-size: 12.5px;
+  }
+
+  .pj-changer {
+    display: inline;
+    font-size: 13.5px;
+    color: rgba(255, 255, 255, 0.8);
+    white-space: nowrap;
+  }
+
+  .pj-tete .pj-fleche {
+    margin-left: -6px;
+    color: rgba(255, 255, 255, 0.8);
+  }
+
+  .pj-chiffres {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 16px;
+  }
+
+  .pj-chiffre {
+    display: grid;
+    grid-template-columns: auto auto;
+    align-items: center;
+    column-gap: 14px;
+    min-width: 128px;
+    padding: 10px 16px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
+    background: rgba(16, 22, 30, 0.62);
+    backdrop-filter: blur(6px);
+  }
+
+  .pj-chiffre strong {
+    grid-column: 1;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pj-chiffre > span {
+    grid-column: 1;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.76);
+  }
+
+  .pj-equipe {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    display: flex;
+    padding-left: 8px;
+  }
+
+  .pj-equipe .pj-avatar {
+    width: 32px;
+    height: 32px;
+    margin-left: -8px;
+    border: 2px solid #1a2431;
+    font-size: 11.5px;
+  }
+
+  .pj-avatar.reste {
+    background: #3a4553;
+  }
+
+  /* Choix du projet */
+  .modale.projet .pj-menu {
+    margin: 16px 28px 0;
+    padding: 10px;
+    gap: 3px;
+    border-radius: 12px;
+  }
+
+  .pj-menu-titre {
+    padding: 8px 10px 4px;
+    font-size: 12px;
+  }
+
+  .pj-admin-tous,
+  .pj-projet-detail {
+    font-size: 13px;
+  }
+
+  .pj-projet {
+    gap: 10px;
+    padding: 10px;
+    border-radius: 8px;
+    font-size: 15px;
+  }
+
+  /* Menu de gauche */
+  .modale.projet .pj-onglets {
+    grid-column: 1;
+    position: sticky;
+    top: 0;
+    align-self: start;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 22px 12px 22px 20px;
+    border: 0;
+    overflow: visible;
+  }
+
+  .pj-onglet {
+    gap: 11px;
+    padding: 11px 12px;
+    border-radius: 10px;
+    font-size: 15px;
+    text-align: left;
+  }
+
+  .pj-onglet svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .pj-onglet:hover {
+    background: var(--voile-1);
+  }
+
+  .pj-onglet.actif {
+    background: var(--accent-fond);
+  }
+
+  .pj-onglet.actif::after {
+    display: none;
+  }
+
+  .pj-compte {
+    margin-left: auto;
+    min-width: 24px;
+    padding: 1px 7px;
+    font-size: 12.5px;
+    line-height: 19px;
+  }
+
+  .modale.projet .pj-zone {
+    grid-column: 2;
+    gap: 14px;
+    min-width: 0;
+    padding: 22px 28px 20px 12px;
+  }
+
+  .modale.projet .signature {
+    padding: 4px 28px 18px;
+    font-size: 12.5px;
+    text-align: right;
+  }
+
+  /* Barre d'outils */
+  .pj-barre {
+    gap: 10px;
+  }
+
+  .pj-barre-texte {
+    font-size: 14px;
+  }
+
+  .pj-recherche {
+    height: 42px;
+    gap: 9px;
+    padding: 0 14px;
+    border-radius: 10px;
+  }
+
+  .pj-recherche svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .pj-recherche input {
+    font-size: 15px;
+  }
+
+  .modale.projet .btn {
+    min-height: 38px;
+    padding: 0 16px;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+
+  .modale.projet .pj-deposer {
+    height: 42px;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .pj-deposer svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  /* Tableau : mêmes largeurs pour les titres et les lignes. */
+  .modale.projet {
+    --c-etat: 112px;
+    --c-version: 56px;
+    --c-poids: 78px;
+    --c-date: 78px;
+    --c-auteur: 76px;
+    --c-action: 116px;
+  }
+
+  .pj-col {
+    display: block;
+    flex: none;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    color: var(--doux);
+  }
+
+  .pj-col.nom { flex: 1; min-width: 0; }
+  .pj-col.etat { width: var(--c-etat); }
+  .pj-col.version { width: var(--c-version); }
+  .pj-col.poids { width: var(--c-poids); }
+  .pj-col.date { width: var(--c-date); }
+  .pj-col.auteur { width: var(--c-auteur); }
+  .pj-col.action { width: var(--c-action); }
+
+  .pj-colonnes {
+    display: flex;
+    gap: 10px;
+    margin-bottom: -6px;
+    padding: 0 5px 0 117px;
+  }
+
+  .pj-colonnes .pj-col {
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .pj-etat {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+  }
+
+  .pj-etat::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1.5px solid var(--doux);
+  }
+
+  .pj-etat.oui {
+    color: var(--vert);
+    font-weight: 600;
+  }
+
+  .pj-etat.oui::before {
+    border-color: var(--vert);
+    background: var(--vert);
+  }
+
+  .pj-arbre {
+    gap: 12px;
+  }
+
+  .pj-dossier {
+    border-radius: 12px;
+  }
+
+  .pj-dossier.sous {
+    margin: 10px 0 10px 28px;
+    border-right: 0;
+    border-radius: 10px 0 0 10px;
+  }
+
+  .pj-dossier-tete {
+    gap: 8px;
+    min-height: 46px;
+    padding: 0 10px 0 8px;
+    font-size: 15px;
+  }
+
+  .pj-dossier-tete .pj-repli {
+    gap: 9px;
+    padding: 10px 4px;
+  }
+
+  .pj-chevron svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .pj-dossier-ico svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .pj-dossier-nb {
+    padding: 1px 9px;
+    font-size: 12.5px;
+  }
+
+  .pj-dossier-actions {
+    gap: 3px;
+  }
+
+  .pj-mini {
+    height: 34px;
+    min-width: 34px;
+    gap: 6px;
+    padding: 0 9px;
+    border-radius: 8px;
+    font-size: 13.5px;
+  }
+
+  .pj-mini svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .pj-dossier-tete .pj-mini.accent {
+    color: var(--doux);
+  }
+
+  .pj-dossier-tete:hover .pj-mini.accent,
+  .pj-dossier-tete .pj-mini.accent:focus-visible {
+    color: var(--accent);
+  }
+
+  .modale.projet input.pj-coche {
+    width: 19px;
+    height: 19px;
+    margin: 0 4px;
+  }
+
+  .pj-ligne {
+    gap: 14px;
+    min-height: 62px;
+    padding: 8px 16px;
+  }
+
+  .pj-ligne.pj-maq {
+    gap: 0;
+    padding: 0;
+  }
+
+  .pj-ligne-tete {
+    gap: 6px;
+    min-height: 66px;
+    padding: 0 10px 0 8px;
+  }
+
+  .pj-deplier {
+    gap: 10px;
+    align-self: stretch;
+    padding: 8px 0;
+  }
+
+  .pj-pastille {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--lot, #8f9aa8) 20%, transparent);
+    color: color-mix(in srgb, var(--lot, #8f9aa8) 78%, var(--texte));
+    box-shadow: none;
+  }
+
+  .pj-pastille svg {
+    display: block;
+    width: 21px;
+    height: 21px;
+  }
+
+  .pj-ligne-texte {
+    gap: 2px;
+  }
+
+  .pj-ligne-nom {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  /* Le nom est l'information principale : sur deux lignes plutôt que coupé. */
+  .pj-maq .pj-ligne-nom {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+  }
+
+  .pj-ligne-texte small {
+    font-size: 13px;
+  }
+
+  .pj-ligne-texte small.pj-resume {
+    display: none;
+  }
+
+  .pj-ligne-texte small.pj-lot {
+    display: block;
+  }
+
+  .pj-ligne-tete > .pj-mini.accent {
+    width: calc(var(--c-action) - 6px);
+    height: 38px;
+    margin-left: 4px;
+    border: 1px solid var(--bord);
+    color: var(--texte);
+  }
+
+  .pj-ligne-tete > .pj-mini.accent svg {
+    color: var(--accent);
+  }
+
+  .pj-ligne-tete > .pj-mini.accent:hover {
+    border-color: var(--accent);
+  }
+
+  /* Détail d'une maquette */
+  .pj-details {
+    gap: 14px;
+    margin: 0 16px 16px 50px;
+    padding: 16px 18px;
+    border-radius: 10px;
+  }
+
+  .pj-versions-titre,
+  .pj-section {
+    margin-bottom: 4px;
+    font-size: 13px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--texte);
+    font-weight: 700;
+  }
+
+  .pj-version {
+    padding: 9px 0;
+    font-size: 14px;
+  }
+
+  .pj-version-texte small,
+  .pj-version-choisie,
+  .pj-calage small,
+  .pj-detacher,
+  .pj-ranger-aide,
+  .pj-ranger-etiquette {
+    font-size: 13px;
+  }
+
+  .modale.projet .lien {
+    font-size: 14px;
+  }
+
+  .pj-version-actions {
+    gap: 4px 14px;
+  }
+
+  .pj-infos {
+    gap: 6px 18px;
+    font-size: 14px;
+  }
+
+  .pj-infos-large {
+    padding: 14px 16px;
+    border-radius: 12px;
+  }
+
+  .pj-ranger {
+    max-width: 320px;
+    height: 36px;
+    padding: 0 8px;
+    border-radius: 8px;
+    font-size: 14px;
+  }
+
+  .pj-dossier-saisie {
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .pj-dossier-saisie input,
+  .modale.projet .modale-form input {
+    height: 42px;
+    padding: 0 14px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+
+  .pj-dossier-corps > .pj-aucun,
+  .pj-aucun {
+    padding: 14px 18px;
+    font-size: 14px;
+  }
+
+  .pj-tout-voir {
+    padding: 13px;
+    font-size: 14px;
+  }
+
+  .pj-vide {
+    gap: 6px;
+    padding: 54px 20px;
+    border-radius: 14px;
+    font-size: 14px;
+  }
+
+  .pj-vide svg {
+    width: 46px;
+    height: 46px;
+    color: var(--accent);
+  }
+
+  .pj-vide strong {
+    font-size: 18px;
+  }
+
+  /* Personnes, corbeille, réglages */
+  .pj-boite {
+    border-radius: 12px;
+  }
+
+  .pj-boite-tete {
+    min-height: 46px;
+    padding: 0 12px;
+    font-size: 15px;
+  }
+
+  .pj-personne .pj-avatar {
+    width: 40px;
+    height: 40px;
+    font-size: 14px;
+  }
+
+  .pj-zone .pj-badge {
+    padding: 3px 11px;
+    font-size: 12.5px;
+  }
+
+  .pj-ligne-actions {
+    gap: 14px;
+  }
+
+  .pj-aide {
+    margin: 0;
+    max-width: 75ch;
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+
+  .pj-danger {
+    border-radius: 12px;
+  }
+
+  .pj-danger-titre {
+    padding: 12px 16px;
+    font-size: 14px;
+  }
+
+  .pj-danger-ligne {
+    padding: 14px 16px;
+  }
+
+  .pj-danger-texte span {
+    font-size: 13.5px;
+  }
+
+  /* Barre « Charger », toujours sous les yeux */
+  .pj-appliquer {
+    bottom: 14px;
+    gap: 10px;
+    margin-top: 2px;
+    padding: 10px 10px 10px 18px;
+    border-radius: 14px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .modale.projet .pj-appliquer .btn {
+    padding: 0 22px;
+    font-size: 15px;
+  }
+}
+
+/* Écrans moyens : on allège le tableau plutôt que de couper les noms. */
+@media (min-width: 900px) and (max-width: 1120px) {
+  .pj-col.auteur,
+  .pj-col.poids {
+    display: none;
+  }
+}
+
+/* Projet, grand écran : retouches après revue. */
+.pj-onglet:focus-visible,
+.pj-deplier:focus-visible,
+.pj-repli:focus-visible,
+.pj-mini:focus-visible,
+.pj-coche:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.pj-avatar {
+  color: #10161e;
+}
+
+.pj-avatar.reste {
+  color: #fff;
+}
+
+:root[data-theme="clair"] .pj-version.actuelle strong,
+:root[data-theme="clair"] .pj-zone .pj-badge.createur {
+  color: #9a4a00;
+}
+
+@media (min-width: 900px) {
+  .pj-etat.attente {
+    color: var(--alerte);
+    font-weight: 600;
+  }
+
+  .pj-etat.attente::before {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+
+  /* La liste s'efface sous la barre « Charger ». */
+  .pj-appliquer {
+    bottom: 14px;
+    box-shadow: 0 -10px 24px 8px var(--panneau-plein), 0 24px 0 14px var(--panneau-plein);
+  }
+
+  :root:not([data-theme="clair"]) .modale.projet input.pj-coche:not(:checked):not(:indeterminate) {
+    appearance: none;
+    border: 1.5px solid var(--doux);
+    border-radius: 4px;
+    background: transparent;
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1120px) {
+  .pj-decor {
+    display: none;
+  }
+}
+
+/* Portable peu haut : bandeau et lignes resserrés pour montrer plus de maquettes. */
+@media (min-width: 900px) and (max-height: 760px) {
+  .pj-tete {
+    padding: 14px 28px;
+  }
+
+  .pj-surtitre {
+    display: none;
+  }
+
+  .pj-tete .pj-nom {
+    font-size: 23px;
+  }
+
+  .pj-chiffres {
+    margin-top: 8px;
+  }
+
+  .pj-chiffre {
+    padding: 5px 14px;
+  }
+
+  .pj-chiffre strong {
+    font-size: 16px;
+  }
+
+  .pj-decor {
+    top: -40px;
+  }
+
+  .modale.projet .pj-zone,
+  .modale.projet .pj-onglets {
+    padding-top: 16px;
+  }
+
+  .pj-ligne-tete {
+    min-height: 54px;
+  }
+
+  .pj-dossier-tete {
+    min-height: 40px;
+  }
+
+  .pj-dossier-tete .pj-repli {
+    padding: 7px 4px;
+  }
+
+  .pj-arbre {
+    gap: 8px;
   }
 }

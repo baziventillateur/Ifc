@@ -136,6 +136,9 @@ function fermer() {
 
 function ouvrirFenetre(titre: string, large = false) {
   modale.className = large ? "modale large" : "modale";
+  modale.setAttribute("role", "dialog");
+  modale.setAttribute("aria-modal", "true");
+  modale.setAttribute("aria-label", titre);
   const entete = cree("div", "modale-entete");
   const x = bouton("fermer", "✕", fermer, "Fermer");
   entete.append(cree("span", "", titre), x);
@@ -1153,7 +1156,7 @@ const ICO = {
   maquettes: ico('<path d="M12 3 3.5 7.5 12 12l8.5-4.5L12 3Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/>'),
   personnes: ico('<circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 14.6c2.4.2 4.3 1.8 4.9 4.4"/>'),
   corbeille: ico('<path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="m6.5 7 .9 12.2a1.5 1.5 0 0 0 1.5 1.4h6.2a1.5 1.5 0 0 0 1.5-1.4L17.5 7"/>'),
-  reglages: ico('<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.2M17.6 15.3l2.2 1.2M4.2 16.5l2.2-1.2M17.6 8.7l2.2-1.2"/>'),
+  reglages: ico('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
   chevron: ico('<path d="m9 6 6 6-6 6"/>', 12),
   bas: ico('<path d="m6 9 6 6 6-6"/>', 12),
   plus: ico('<path d="M12 5v14M5 12h14"/>', 13),
@@ -1203,16 +1206,17 @@ function ouvrirPanneau(info = "", onglet?: Onglet, action?: { libelle: string; f
   if (onglet) vuePanneau.onglet = onglet;
   const corps = ouvrirFenetre("Projet");
   modale.classList.add("projet");
+  const messages: HTMLElement[] = [];
   if (info) {
     const rappel = cree("p", "modale-info", info);
     if (action) {
       rappel.classList.add("avec-action");
       rappel.append(bouton("btn principal", action.libelle, action.faire));
     }
-    corps.append(rappel);
+    messages.push(rappel);
   }
   const projet = etat.courant;
-  corps.append(enteteProjet(projet));
+  corps.append(enteteProjet(projet), ...messages);
   if (!projet || vuePanneau.projetsOuverts) corps.append(menuProjets());
   if (projet) {
     const avecCorbeille = createur() && etat.corbeille.length > 0;
@@ -1228,6 +1232,7 @@ function ouvrirPanneau(info = "", onglet?: Onglet, action?: { libelle: string; f
   } else if (!exempleAffiche()) {
     corps.append(bouton("lien pj-essai", "Voir la maquette d'essai", () => (fermer(), void chargerExemple())));
   }
+  modale.classList.toggle("sans-projet", !projet);
   const signature = cree("a", "signature", "NexBim · une application PaceApp");
   signature.href = "https://paceapp.fr";
   signature.target = "_blank";
@@ -1262,7 +1267,15 @@ function enteteProjet(projet: Projet | null) {
     const r = roleDansProjet(projet);
     sel.append(cree("span", `pj-badge ${r.classe}`, r.texte));
   }
+  if (projet) sel.append(cree("span", "pj-changer", ouvert ? "Fermer la liste" : "Changer de projet"));
   sel.append(avecIcone("pj-fleche", ICO.bas));
+  // Bandeau du projet : sur grand écran, illustration, nom en grand et chiffres clés.
+  if (projet) {
+    const decor = cree("div", "pj-decor");
+    decor.setAttribute("aria-hidden", "true");
+    decor.innerHTML = DECOR;
+    tete.append(decor, cree("span", "pj-surtitre", "Projet BIM"));
+  }
   tete.append(sel);
   if (projet) {
     const volume = etat.fichiers.reduce((s, f) => s + f.taille, 0);
@@ -1272,10 +1285,46 @@ function enteteProjet(projet: Projet | null) {
         "pj-stats",
         `${pluriel(etat.fichiers.length, "maquette")} · ${taille(volume)} · ${pluriel(etat.personnes.length, "personne")}`,
       ),
+      chiffresProjet(volume),
     );
   }
   return tete;
 }
+
+/** Chiffres clés du projet, sur grand écran (le téléphone garde la ligne résumée). */
+function chiffresProjet(volume: number) {
+  const zone = cree("div", "pj-chiffres");
+  const carte = (valeur: string, libelle: string, plus?: HTMLElement) => {
+    const c = cree("div", "pj-chiffre");
+    c.append(cree("strong", "", valeur), cree("span", "", libelle));
+    if (plus) c.append(plus);
+    zone.append(c);
+  };
+  const n = etat.fichiers.length;
+  const vues = etat.fichiers.filter((f) => affichees.has(nomLocal(f.nom))).length;
+  carte(String(n), n > 1 ? "maquettes" : "maquette");
+  carte(`${vues} / ${n}`, "dans ma vue");
+  carte(taille(volume), "de fichiers IFC");
+  const derniere = etat.fichiers.reduce<Fichier | null>((d, f) => (!d || f.cree_le > d.cree_le ? f : d), null);
+  if (derniere) carte(dateCourte(derniere.cree_le), "dernier dépôt");
+  const equipe = cree("div", "pj-equipe");
+  equipe.append(...etat.personnes.slice(0, 5).map(avatar));
+  if (etat.personnes.length > 5) equipe.append(cree("span", "pj-avatar reste", `+${etat.personnes.length - 5}`));
+  carte(String(etat.personnes.length), etat.personnes.length > 1 ? "personnes" : "personne", equipe);
+  return zone;
+}
+
+/** Bâtiment filaire en perspective, dans le bandeau du projet. */
+const DECOR = (() => {
+  const etages = 5;
+  const h = 26;
+  const plan = (y: number) => `M20 ${y} 130 ${y + 44} 270 ${y - 12} 160 ${y - 56}Z`;
+  let d = "";
+  for (let i = 0; i <= etages; i++) d += `<path d="${plan(190 - i * h)}" fill="currentColor" fill-opacity="${i === etages ? 0.16 : 0.05}"/>`;
+  const haut = etages * h;
+  for (const [x, y] of [[20, 190], [56.7, 204.7], [93.3, 219.3], [130, 234], [165, 220], [200, 206], [235, 192], [270, 178]]) d += `<path d="M${x} ${y}V${y - haut}"/>`;
+  return `<svg viewBox="0 0 290 250" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round">${d}</svg>`;
+})();
 
 function menuProjets() {
   const menu = cree("div", "pj-menu");
@@ -1364,6 +1413,7 @@ function barreOnglets(avecCorbeille: boolean) {
       if (actif) return;
       vuePanneau.onglet = id;
       ouvrirPanneau();
+      modale.querySelector<HTMLElement>(".pj-onglet.actif")?.focus({ preventScroll: true });
     });
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", String(actif));
@@ -1580,7 +1630,7 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
     const dos = bouton("btn pj-deposer", "", () => {
       vuePanneau.saisieDossier = { parent: null };
       remplir();
-    }, "Créer un dossier principal (ex. « Maquettes EXE »)");
+    }, "Nouveau dossier principal (ex. « Maquettes EXE »)");
     dos.innerHTML = ICO.dossierPlus;
     dos.append(cree("span", "", "Dossier"));
     barre.append(dos);
@@ -1593,6 +1643,12 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
   }
   zone.append(barre);
 
+  if (n > 0) {
+    const entetes = cree("div", "pj-colonnes");
+    entetes.setAttribute("aria-hidden", "true");
+    for (const [c, t] of [["nom", "Maquette"], ["etat", "Ma vue"], ["version", "Version"], ["poids", "Poids"], ["date", "Déposée le"], ["auteur", "Par"], ["action", ""]]) entetes.append(cree("span", `pj-col ${c}`, t));
+    zone.append(entetes);
+  }
   const arbre = cree("div", "pj-arbre");
   zone.append(arbre);
 
@@ -1651,6 +1707,7 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
     const filtre = !!vuePanneau.filtre.trim();
     const ferme = !filtre && vuePanneau.dossiersFermes.has(cle);
     const bloc = cree("div", "pj-dossier" + (d?.parent_id ? " sous" : "") + (d ? "" : " libre"));
+    bloc.dataset.dossier = cle;
     const tete = cree("div", "pj-dossier-tete");
     const repli = bouton("pj-repli", "", () => {
       if (ferme) vuePanneau.dossiersFermes.delete(cle);
@@ -1766,19 +1823,21 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
   const majAppliquer = () => {
     const b = vuePanneau.brouillon;
     const change = !!b && JSON.stringify(Object.entries(b).sort()) !== JSON.stringify(Object.entries(etat.choix ?? {}).sort());
-    appliquer.hidden = !change && !!etat.choix;
+    const rien = !Object.keys(coche()).length;
+    appliquer.hidden = !etat.fichiers.length || (!change && !!etat.choix && !rien);
     appliquer.replaceChildren();
     if (appliquer.hidden) return;
     const choisies = Object.entries(coche()).map(([serie, id]) => versionChoisie(serie, id)).filter((f): f is Fichier => !!f);
     const poids = choisies.reduce((n, f) => n + (f.taille_frag ?? f.taille), 0);
-    appliquer.append(cree("span", "", choisies.length ? `${pluriel(choisies.length, "maquette")} dans ma vue · ${taille(poids)}` : "Cochez les maquettes à charger"));
-    if (b && etat.choix) {
+    appliquer.append(cree("span", "", choisies.length ? `${pluriel(choisies.length, "maquette")} cochée${choisies.length > 1 ? "s" : ""} · ${taille(poids)} à afficher` : "Cochez les maquettes à afficher dans la vue 3D"));
+    if (!choisies.length && !change) return;
+    if (b && etat.choix && change) {
       appliquer.append(bouton("btn", "Annuler", () => {
         vuePanneau.brouillon = null;
         remplir();
       }));
     }
-    const ok = bouton("btn principal", "Charger", async () => {
+    const ok = bouton("btn principal", choisies.length ? "Charger dans ma vue" : "Vider ma vue", async () => {
       const c = { ...coche() };
       vuePanneau.brouillon = null;
       fermer();
@@ -1789,9 +1848,16 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
     appliquer.append(ok);
   };
   const remplirArbre = remplir;
+  const reperes = ".pj-coche, .pj-deplier, .pj-repli, .pj-mini, .pj-version-actions .lien";
   remplir = () => {
+    // La liste est reconstruite : on rend le focus au même bouton de la même ligne (clavier).
+    const actif = document.activeElement as HTMLElement | null;
+    const ligne = actif && arbre.contains(actif) ? actif.closest<HTMLElement>("[data-serie], [data-dossier]") : null;
+    const cle = ligne && (ligne.dataset.serie ? `[data-serie="${ligne.dataset.serie}"]` : `[data-dossier="${ligne.dataset.dossier}"]`);
+    const rang = ligne ? [...ligne.querySelectorAll(reperes)].indexOf(actif!) : -1;
     remplirArbre();
     majAppliquer();
+    if (cle && rang >= 0) arbre.querySelector(cle)?.querySelectorAll<HTMLElement>(reperes)[rang]?.focus({ preventScroll: true });
   };
   remplir();
 
@@ -1814,6 +1880,16 @@ function ongletMaquettes(zone: HTMLElement, projet: Projet) {
   if (pied.childElementCount) zone.append(pied);
 }
 
+/** Lot d'une maquette (nom et couleur) : d'après son nom, sinon d'après son dossier. */
+function lotDe(f: Fichier): { lot: string; hex: string } {
+  const m = affichees.get(nomLocal(f.nom));
+  const lot = m ? { lot: m.lot, hex: m.hex } : detecterLot(f.nom);
+  if (!/^autre/i.test(lot.lot)) return lot;
+  const dossier = etat.dossiers.find((d) => d.id === f.dossier_id)?.nom;
+  // Maquette affichée : la pastille garde la couleur qu'elle a dans la vue 3D.
+  return dossier ? { lot: detecterLot(dossier).lot, hex: m?.hex ?? detecterLot(dossier).hex } : lot;
+}
+
 function ligneMaquette(f: Fichier, remplir: () => void) {
   const m = affichees.get(nomLocal(f.nom));
   const ouverte = vuePanneau.details.has(f.id);
@@ -1828,13 +1904,33 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
   }, ouverte ? "Replier" : "Versions, détails et actions");
   deplier.setAttribute("aria-expanded", String(ouverte));
   const pastille = cree("span", "pj-pastille");
-  pastille.style.background = m?.hex ?? detecterLot(f.nom).hex;
+  pastille.style.setProperty("--lot", lotDe(f).hex);
+  pastille.innerHTML = ICO.maquettes;
   const texte = cree("span", "pj-ligne-texte");
   texte.append(
     cree("span", "pj-ligne-nom", nomLocal(f.nom)),
-    cree("small", "", `v${versions.length} · ${taille(f.taille)} · ${dateCourte(f.cree_le)} · par ${deposePar(f)}`),
+    cree("small", "pj-resume", `v${numeroDe(f)} · ${taille(f.taille)} · ${dateCourte(f.cree_le)} · par ${deposePar(f)}`),
+    cree("small", "pj-lot", lotDe(f).lot),
   );
+  texte.title = nomLocal(f.nom);
   deplier.append(avecIcone("pj-chevron" + (ouverte ? " ouvert" : ""), ICO.chevron), pastille, texte);
+  // Colonnes du tableau, sur grand écran.
+  const voulue = coche()[f.serie];
+  const enregistree = etat.choix?.[f.serie];
+  const etatVue =
+    voulue && voulue !== enregistree
+      ? ["À charger", " attente"]
+      : !voulue && enregistree
+        ? ["À retirer", " attente"]
+        : !m
+          ? ["Non chargée", ""]
+          : m.modele.object.visible
+            ? ["Affichée", " oui"]
+            : ["Masquée", " masquee"];
+  const colonne = (classe: string, contenu: string) => cree("span", `pj-col ${classe}`, contenu);
+  const cEtat = cree("span", "pj-col etat");
+  cEtat.append(cree("span", "pj-etat" + etatVue[1], etatVue[0]));
+  deplier.append(cEtat, colonne("version", `v${numeroDe(f)}`), colonne("poids", taille(f.taille)), colonne("date", dateCourte(f.cree_le)), colonne("auteur", deposePar(f)));
   const charger = cree("input", "pj-coche");
   charger.type = "checkbox";
   charger.checked = f.serie in coche();
@@ -1965,7 +2061,7 @@ function ligneMaquette(f: Fichier, remplir: () => void) {
     const info = (k: string, v: string) => infos.append(cree("dt", "", k), cree("dd", "", v));
     info("Fichier", f.nom);
     info("Version rapide", f.taille_frag ? taille(f.taille_frag) : "créée à la prochaine ouverture");
-    info("Lot", m?.lot ?? detecterLot(f.nom).lot);
+    info("Lot", lotDe(f).lot);
     info("Dans la vue", m ? (m.modele.object.visible ? "affichée" : "masquée") : "non chargée");
     det.append(infos);
 

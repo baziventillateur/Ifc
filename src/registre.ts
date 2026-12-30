@@ -28,10 +28,10 @@ export const visibles = () => [...maquettes.values()].filter((m) => m.modele.obj
 
 const LOTS: { lot: string; hex: string; mots: string[] }[] = [
   { lot: "Structure", hex: "#b9c0ca", mots: ["str", "structure", "struct", "go", "ba", "beton"] },
-  { lot: "Architecture", hex: "#e3cfa9", mots: ["arc", "archi", "architecture", "arch"] },
+  { lot: "Architecture", hex: "#e3cfa9", mots: ["arc", "archi", "architecture", "architecte", "arch"] },
   { lot: "CVC", hex: "#4f8ff7", mots: ["cvc", "hvac", "ventilation", "vmc", "clim", "chauffage", "cvd"] },
   { lot: "Plomberie", hex: "#34c472", mots: ["pb", "plb", "plomberie", "sanitaire", "plu", "ecs", "eu", "ev", "ef"] },
-  { lot: "Électricité", hex: "#f5c518", mots: ["elec", "ele", "cfo", "cfa", "electricite", "courants"] },
+  { lot: "Électricité", hex: "#f5c518", mots: ["elec", "ele", "cfo", "cfa", "electricite", "courant", "courants"] },
   { lot: "Sécurité incendie", hex: "#ef5350", mots: ["spk", "sprinkler", "ssi", "incendie", "desenfumage", "ria"] },
   { lot: "VRD", hex: "#a1785c", mots: ["vrd", "terrassement", "reseaux"] },
   { lot: "Fluides", hex: "#22c1c3", mots: ["mep", "fluides", "flu", "fld"] },
